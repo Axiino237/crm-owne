@@ -37,26 +37,52 @@ router.get('/', checkPermission('departments', 'departments-list', 'canView'), a
     const { search = '', companyId, organizationId, page = 1, limit = 10 } = req.query;
     const where = {};
     if (search) where.name = { [Op.iLike]: `%${search}%` };
-    if (companyId) where.companyId = companyId;
     if (organizationId) where.organizationId = organizationId;
 
-    if (!req.user.isSuperAdmin && req.user.companyId) where.companyId = req.user.companyId;
-    else if (!req.user.isSuperAdmin && req.user.organizationId) where.organizationId = req.user.organizationId;
+    const allowedCompanyIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+      ? req.user.companyIds
+      : (req.user.companyId ? [req.user.companyId] : []);
+
+    if (!req.user.isSuperAdmin) {
+      if (allowedCompanyIds.length === 0) {
+        where.companyId = '00000000-0000-0000-0000-000000000000';
+      } else if (companyId && companyId !== 'all') {
+        where.companyId = allowedCompanyIds.includes(companyId)
+          ? companyId
+          : '00000000-0000-0000-0000-000000000000';
+      } else {
+        where.companyId = { [Op.in]: allowedCompanyIds };
+      }
+      if (req.user.organizationId) where.organizationId = req.user.organizationId;
+    } else if (companyId && companyId !== 'all') {
+      where.companyId = companyId;
+    }
+
+    const parsedLimit = Math.max(1, Math.min(100, parseInt(limit, 10) || 10));
+    const parsedPage = Math.max(1, parseInt(page, 10) || 1);
 
     const { count, rows } = await Department.findAndCountAll({
       where,
+      distinct: true,
       include: [
         { model: Company, as: 'company', attributes: ['id', 'name', 'code'] },
         { model: Organization, as: 'organization', attributes: ['id', 'name', 'code'] },
         { model: User, as: 'head', attributes: ['id', 'name', 'email'] }
       ],
       order: [['createdAt', 'DESC']],
-      limit: Number(limit),
-      offset: (Number(page) - 1) * Number(limit)
+      limit: parsedLimit,
+      offset: (parsedPage - 1) * parsedLimit
     });
 
     const enrichedRows = await Promise.all(rows.map(d => enrichDepartmentLayers(d)));
-    res.json({ success: true, total: count, departments: enrichedRows });
+    res.json({
+      success: true,
+      total: count,
+      page: parsedPage,
+      limit: parsedLimit,
+      totalPages: Math.ceil(count / parsedLimit) || 1,
+      departments: enrichedRows
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }
@@ -68,8 +94,24 @@ router.get('/all', async (req, res) => {
   try {
     const { companyId } = req.query;
     const where = { isActive: true };
-    if (companyId) where.companyId = companyId;
-    if (!req.user.isSuperAdmin && req.user.companyId) where.companyId = req.user.companyId;
+    const allowedCompanyIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+      ? req.user.companyIds
+      : (req.user.companyId ? [req.user.companyId] : []);
+
+    if (!req.user.isSuperAdmin) {
+      if (allowedCompanyIds.length === 0) {
+        where.companyId = '00000000-0000-0000-0000-000000000000';
+      } else if (companyId && companyId !== 'all') {
+        where.companyId = allowedCompanyIds.includes(companyId)
+          ? companyId
+          : '00000000-0000-0000-0000-000000000000';
+      } else {
+        where.companyId = { [Op.in]: allowedCompanyIds };
+      }
+      if (req.user.organizationId) where.organizationId = req.user.organizationId;
+    } else if (companyId && companyId !== 'all') {
+      where.companyId = companyId;
+    }
 
     const departments = await Department.findAll({
       where,

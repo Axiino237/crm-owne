@@ -125,7 +125,7 @@ const RolesPage = () => {
           </div>
         ) : (
           <div className="table-wrapper">
-            <table className="table">
+            <table className="table table-sticky-actions">
               <thead>
                 <tr>
                   <th>Role</th>

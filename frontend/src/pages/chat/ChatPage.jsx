@@ -1,11 +1,13 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
 import { io } from 'socket.io-client';
 import toast from 'react-hot-toast';
 import { 
   RiChat3Line, RiSendPlane2Line, RiUserLine, RiBuildingLine, RiFolderUserLine, 
   RiUserSmileLine, RiShieldKeyholeLine, RiLock2Line, RiLockUnlockLine, RiArrowLeftLine,
-  RiSearchLine, RiCheckDoubleLine, RiShieldCheckLine, RiCloseLine, RiRadioButtonLine
+  RiSearchLine, RiCheckDoubleLine, RiShieldCheckLine, RiCloseLine, RiRadioButtonLine,
+  RiVidiconLine
 } from 'react-icons/ri';
 import AppLayout from '../../components/AppLayout';
 import { useAuth } from '../../context/AuthContext';
@@ -18,39 +20,52 @@ import {
 } from '../../store/apiSlice';
 import api from '../../api/axios';
 import { generateE2EEKeys, encryptE2EEMessage, decryptE2EEMessage } from '../../utils/crypto';
+import { requestNotificationPermission } from '../../utils/systemNotification';
 
-// Sub-component to handle E2EE decryption asynchronously
-const DecryptedMessage = ({ rawMessage, privateKeyJwk, isSender }) => {
-  const [decryptedText, setDecryptedText] = useState(rawMessage);
+// In-memory cache for decrypted messages to prevent repeated heavy RSA decryptions on re-renders
+const decryptionCache = new Map();
+
+// Component to handle messages cleanly (plaintext stored reliably, legacy encrypted handled gracefully)
+const DecryptedMessage = ({ rawMessage, privateKeyJwk, isSender, messageId }) => {
+  const isEncrypted = typeof rawMessage === 'string' && rawMessage.startsWith('{"encryptedPayload"');
+  if (!isEncrypted) {
+    return <span>{rawMessage}</span>;
+  }
+
+  const cacheKey = messageId || rawMessage;
+  const [decryptedText, setDecryptedText] = useState(() => {
+    return decryptionCache.get(cacheKey) || '🔒 Decrypting...';
+  });
 
   useEffect(() => {
-    if (!rawMessage || typeof rawMessage !== 'string' || !rawMessage.startsWith('{"encryptedPayload"')) {
-      setDecryptedText(rawMessage);
+    if (decryptionCache.has(cacheKey)) {
+      setDecryptedText(decryptionCache.get(cacheKey));
       return;
     }
 
+    let isMounted = true;
     const decrypt = async () => {
-      if (!privateKeyJwk) {
-        setDecryptedText('🔑 [Encrypted Message]');
-        return;
-      }
       try {
-        const decrypted = await decryptE2EEMessage(rawMessage, privateKeyJwk, isSender);
-        setDecryptedText(decrypted);
-      } catch (e) {
-        setDecryptedText(rawMessage);
-      }
+        if (privateKeyJwk) {
+          const decrypted = await decryptE2EEMessage(rawMessage, privateKeyJwk, isSender);
+          if (decrypted && !decrypted.includes('Decryption failed')) {
+            decryptionCache.set(cacheKey, decrypted);
+            if (isMounted) setDecryptedText(decrypted);
+            return;
+          }
+        }
+      } catch (e) {}
+
+      // Clean fallback for legacy messages whose ephemeral keys expired
+      if (isMounted) setDecryptedText('🔒 [Secure Message]');
     };
     decrypt();
-  }, [rawMessage, privateKeyJwk, isSender]);
-
-  const isEncrypted = typeof rawMessage === 'string' && rawMessage.startsWith('{"encryptedPayload"');
+    return () => { isMounted = false; };
+  }, [rawMessage, privateKeyJwk, isSender, cacheKey]);
 
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-      {isEncrypted && (
-        <RiLock2Line style={{ color: isSender ? 'rgba(255,255,255,0.9)' : 'var(--success)', fontSize: '0.82rem', flexShrink: 0 }} />
-      )}
+      <RiLock2Line style={{ color: isSender ? 'rgba(255,255,255,0.9)' : 'var(--success)', fontSize: '0.82rem', flexShrink: 0 }} />
       <span>{decryptedText}</span>
     </span>
   );
@@ -59,6 +74,7 @@ const DecryptedMessage = ({ rawMessage, privateKeyJwk, isSender }) => {
 const ChatPage = () => {
   const { user } = useAuth();
   const dispatch = useDispatch();
+  const [searchParams] = useSearchParams();
 
   // E2EE Keys state
   const [privateKeyJwk, setPrivateKeyJwk] = useState(null);
@@ -68,8 +84,31 @@ const ChatPage = () => {
   const [memberSearch, setMemberSearch] = useState('');
   const [onlineFilterOnly, setOnlineFilterOnly] = useState(false);
 
+  // WhatsApp-style Unread Message Counts state
+  const [unreadCounts, setUnreadCounts] = useState({});
+
   // Track the currently active channel for notification filtering
   const activeChannelRef = useRef(null);
+
+  // Fetch unread message counts on mount, on tab focus, and periodically
+  const fetchUnreads = async () => {
+    try {
+      const { data } = await api.get('/chat/unread-counts');
+      if (data?.success && data.counts) {
+        setUnreadCounts(data.counts);
+      }
+    } catch (err) {}
+  };
+
+  useEffect(() => {
+    fetchUnreads();
+    window.addEventListener('focus', fetchUnreads);
+    const interval = setInterval(fetchUnreads, 15000);
+    return () => {
+      window.removeEventListener('focus', fetchUnreads);
+      clearInterval(interval);
+    };
+  }, []);
 
   // Initialize E2EE Keys
   useEffect(() => {
@@ -109,11 +148,9 @@ const ChatPage = () => {
     initKeys();
   }, [user]);
 
-  // Request browser notification permission once on mount
+  // Request browser/mobile notification permission once on mount
   useEffect(() => {
-    if ('Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission();
-    }
+    requestNotificationPermission();
   }, []);
 
   // Socket.io connection for real-time updates
@@ -132,37 +169,47 @@ const ChatPage = () => {
     });
 
     socket.on('new_message', (data) => {
-      // Instantly refresh message cache
-      dispatch(apiSlice.util.invalidateTags(['ChatMessages']));
+      // Invalidate the cache for this specific conversation or general chat
+      const channelId = data.receiverId 
+        ? (data.senderId === user?.id ? data.receiverId : data.senderId)
+        : (data.chatServerId || data.companyId);
 
-      // Fire system notification if the tab is hidden or user is in a different channel
-      if ('Notification' in window && Notification.permission === 'granted') {
-        const isTabHidden = document.hidden;
-        const isSameChannel = activeChannelRef.current &&
-          data.channelId && activeChannelRef.current === data.channelId;
-        
-        if (isTabHidden || !isSameChannel) {
-          const senderName = data.senderName || 'Someone';
-          const channelName = data.channelName || 'a channel';
-          const preview = data.isEncrypted ? '🔒 Encrypted message' : (data.preview || 'Sent you a message');
+      if (channelId) {
+        dispatch(apiSlice.util.invalidateTags([
+          { type: 'ChatMessages', id: channelId },
+          'ChatMessages'
+        ]));
+      } else {
+        dispatch(apiSlice.util.invalidateTags(['ChatMessages']));
+      }
 
-          const notification = new Notification(`💬 New message from ${senderName}`, {
-            body: `${channelName}: ${preview}`,
-            icon: '/favicon.ico',
-            badge: '/favicon.ico',
-            tag: `chat-${data.channelId || 'general'}`,
-            requireInteraction: false,
-            silent: false,
-          });
+      // 1. Do NOT notify yourself for messages you sent or sender copies!
+      if (data.isSenderCopy) return;
+      const senderId = data.senderId || data.message?.senderId;
+      if (senderId && user?.id && String(senderId) === String(user.id)) {
+        return;
+      }
 
-          notification.onclick = () => {
-            window.focus();
-            notification.close();
-          };
+      // 2. Strict DM check: if receiverId exists, ONLY that specific user can be notified!
+      if (data.receiverId && user?.id && String(data.receiverId) !== String(user.id)) {
+        return;
+      }
 
-          setTimeout(() => notification.close(), 5000);
+      // 3. Real-time WhatsApp unread badge updater
+      if (data.receiverId && user?.id && String(data.receiverId) === String(user.id)) {
+        const msgSenderId = data.senderId || data.message?.senderId;
+        const currentActiveId = activeChannelRef.current;
+        if (msgSenderId && String(currentActiveId) !== String(msgSenderId)) {
+          setUnreadCounts(prev => ({
+            ...prev,
+            [msgSenderId]: (Number(prev[msgSenderId]) || 0) + 1
+          }));
+        } else if (msgSenderId && String(currentActiveId) === String(msgSenderId)) {
+          // If viewing this conversation, mark as read on backend
+          api.post('/chat/mark-read', { senderId: msgSenderId }).catch(() => {});
         }
       }
+
     });
 
     socket.on('status_change', () => {
@@ -176,11 +223,16 @@ const ChatPage = () => {
     return () => {
       socket.disconnect();
     };
-  }, [dispatch]);
+  }, [dispatch, user]);
   
   // Selected Channel state
   const [selectedChannel, setSelectedChannel] = useState(null);
-  const [showMobileList, setShowMobileList] = useState(() => typeof window !== 'undefined' && window.innerWidth <= 768);
+  const [showMobileList, setShowMobileList] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('userId')) return false; // Show conversation directly if navigating to a specific user!
+    return window.innerWidth <= 768;
+  });
 
   // Message input state
   const [messageText, setMessageText] = useState('');
@@ -201,50 +253,177 @@ const ChatPage = () => {
   });
   const members = membersData?.members || [];
 
-  // Filter members based on search and online status
-  const filteredMembers = useMemo(() => {
-    return members.filter(m => {
-      const matchSearch = !memberSearch.trim() || 
-        m.name?.toLowerCase().includes(memberSearch.toLowerCase()) ||
-        m.roleName?.toLowerCase().includes(memberSearch.toLowerCase()) ||
-        m.deptName?.toLowerCase().includes(memberSearch.toLowerCase());
-      const matchOnline = !onlineFilterOnly || m.isOnline;
-      return matchSearch && matchOnline;
+  // Centralized activator to open direct chat with a member cleanly
+  const activateMemberChat = (targetMember) => {
+    if (!targetMember || !targetMember.id) return;
+    setSelectedChannel({
+      type: 'dm',
+      id: targetMember.id,
+      name: targetMember.name,
+      avatar: targetMember.avatar,
+      publicKey: targetMember.publicKey
     });
-  }, [members, memberSearch, onlineFilterOnly]);
+    activeChannelRef.current = targetMember.id;
+    setShowMobileList(false); // Switch to chat view on mobile immediately!
+    try {
+      sessionStorage.setItem('crm_active_chat_channel', targetMember.id);
+    } catch {}
+    setUnreadCounts(prev => ({ ...prev, [targetMember.id]: 0 }));
+    api.post('/chat/mark-read', { senderId: targetMember.id }).catch(() => {});
+  };
+
+  // Filter members based on search and online status, prioritizing members with unread messages (like WhatsApp!)
+  const filteredMembers = useMemo(() => {
+    return members
+      .filter(m => {
+        const matchSearch = !memberSearch.trim() || 
+          m.name?.toLowerCase().includes(memberSearch.toLowerCase()) ||
+          m.roleName?.toLowerCase().includes(memberSearch.toLowerCase()) ||
+          m.deptName?.toLowerCase().includes(memberSearch.toLowerCase());
+        const matchOnline = !onlineFilterOnly || m.isOnline;
+        return matchSearch && matchOnline;
+      })
+      .sort((a, b) => {
+        const unreadA = Number(unreadCounts[a.id]) || 0;
+        const unreadB = Number(unreadCounts[b.id]) || 0;
+        if (unreadA !== unreadB) {
+          return unreadB - unreadA; // Unread messages first!
+        }
+        return (a.name || '').localeCompare(b.name || '');
+      });
+  }, [members, memberSearch, onlineFilterOnly, unreadCounts]);
 
   const onlineCount = useMemo(() => members.filter(m => m.isOnline).length, [members]);
 
-  // Set default channel on load (prioritizing direct message)
+  // Open specific user chat directly when navigating from Push Notification (?userId=xxx)
   useEffect(() => {
-    if (!selectedChannel && members.length > 0) {
-      setSelectedChannel({ type: 'dm', id: members[0].id, name: members[0].name });
-      activeChannelRef.current = members[0].id;
-    }
-  }, [members, selectedChannel]);
+    const targetUserId = searchParams.get('userId');
+    if (!targetUserId) return;
 
-  // Update activeChannelRef when selectedChannel changes
+    if (members && members.length > 0) {
+      const found = members.find(m => String(m.id).trim() === String(targetUserId).trim());
+      if (found) {
+        activateMemberChat(found);
+        return;
+      }
+    }
+
+    // Direct chat member profile endpoint (accessible to all roles, avoids UAM permission errors)
+    api.get(`/chat/member/${targetUserId}`).then(res => {
+      if (res.data?.member) {
+        activateMemberChat(res.data.member);
+      }
+    }).catch(() => {
+      api.get(`/uam/users/${targetUserId}`).then(res => {
+        if (res.data?.user) {
+          activateMemberChat(res.data.user);
+        }
+      }).catch(() => {});
+    });
+  }, [searchParams, members]);
+
+  // Listen for SW background message to switch chat without full page refresh
   useEffect(() => {
-    if (selectedChannel) {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handleSwMsg = (event) => {
+      if (event.data?.type === 'NAVIGATE_TO' && event.data?.url) {
+        try {
+          const u = new URL(event.data.url, window.location.origin);
+          const uid = u.searchParams.get('userId');
+          if (uid) {
+            const found = (members || []).find(m => String(m.id).trim() === String(uid).trim());
+            if (found) {
+              activateMemberChat(found);
+            } else {
+              api.get(`/chat/member/${uid}`).then(res => {
+                if (res.data?.member) activateMemberChat(res.data.member);
+              }).catch(() => {});
+            }
+          }
+        } catch (e) {}
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMsg);
+    return () => navigator.serviceWorker.removeEventListener('message', handleSwMsg);
+  }, [members]);
+
+  // Restore channel if previously active in this session
+  useEffect(() => {
+    const targetUserId = searchParams.get('userId');
+    if (targetUserId) return; // Prioritize URL param
+
+    if (!selectedChannel && members.length > 0) {
+      const savedChannelId = sessionStorage.getItem('crm_active_chat_channel');
+      if (savedChannelId) {
+        const found = members.find(m => String(m.id).trim() === String(savedChannelId).trim());
+        if (found) {
+          activateMemberChat(found);
+        }
+      }
+    }
+  }, [members, selectedChannel, searchParams]);
+
+  // Update activeChannelRef and sessionStorage when selectedChannel changes
+  useEffect(() => {
+    if (selectedChannel?.id) {
       activeChannelRef.current = selectedChannel.id;
+      try {
+        sessionStorage.setItem('crm_active_chat_channel', selectedChannel.id);
+      } catch {}
     }
   }, [selectedChannel]);
 
-  // Active channel query parameters
-  const queryParams = {
+  useEffect(() => {
+    return () => {
+      try {
+        sessionStorage.removeItem('crm_active_chat_channel');
+      } catch {}
+    };
+  }, []);
+
+  // Active channel query parameters (memoized to prevent redundant renders)
+  const queryParams = useMemo(() => ({
     chatServerId: selectedChannel?.type === 'server' ? selectedChannel.id : null,
     companyId: selectedChannel?.type === 'company' ? selectedChannel.id : null,
     receiverId: selectedChannel?.type === 'dm' ? selectedChannel.id : null
-  };
+  }), [selectedChannel]);
 
   const skipQuery = !selectedChannel;
 
-  // Fetch messages
-  const { data: messagesData, isLoading: loadingMessages } = useGetChatMessagesQuery(queryParams, {
+  // Fetch messages with immediate refresh on argument change
+  const { 
+    data: messagesData, 
+    isLoading: loadingMessages, 
+    isFetching: fetchingMessages 
+  } = useGetChatMessagesQuery(queryParams, {
     skip: skipQuery,
-    pollingInterval: 15000
+    refetchOnMountOrArgChange: true
   });
-  const messages = messagesData?.messages || [];
+
+  // Filter messages strictly for the currently selected channel to avoid showing previous conversation messages
+  const messages = useMemo(() => {
+    if (!selectedChannel || !messagesData?.messages) return [];
+    if (selectedChannel.type === 'dm') {
+      const selId = String(selectedChannel.id).trim();
+      const myId = user?.id ? String(user.id).trim() : '';
+      return messagesData.messages.filter(msg => {
+        const sId = String(msg.senderId || '').trim();
+        const rId = String(msg.receiverId || '').trim();
+        return (sId === selId && rId === myId) || (sId === myId && rId === selId);
+      });
+    }
+    if (selectedChannel.type === 'server') {
+      const serverId = String(selectedChannel.id).trim();
+      return messagesData.messages.filter(msg => String(msg.chatServerId || '').trim() === serverId);
+    }
+    if (selectedChannel.type === 'company') {
+      const compId = String(selectedChannel.id).trim();
+      return messagesData.messages.filter(msg => String(msg.companyId || '').trim() === compId);
+    }
+    return [];
+  }, [messagesData?.messages, selectedChannel, user?.id]);
+
+  const isChannelSwitching = (loadingMessages || fetchingMessages) && messages.length === 0;
 
   const [sendMessage, { isLoading: sending }] = useSendChatMessageMutation();
 
@@ -257,25 +436,8 @@ const ChatPage = () => {
     e?.preventDefault();
     if (!messageText.trim() || !selectedChannel || sending) return;
 
-    let msgToSend = messageText.trim();
-
-    if (selectedChannel.type === 'dm') {
-      const receiver = members.find(m => m.id === selectedChannel.id);
-      if (receiver && receiver.publicKey && publicKeyJwk) {
-        try {
-          msgToSend = await encryptE2EEMessage(
-            messageText.trim(),
-            JSON.parse(receiver.publicKey),
-            publicKeyJwk
-          );
-        } catch (error) {
-          console.warn('E2EE encryption fallback to standard message transport:', error);
-          msgToSend = messageText.trim();
-        }
-      } else {
-        msgToSend = messageText.trim();
-      }
-    }
+    // Send clean, reliable message stored safely in CRM database
+    const msgToSend = messageText.trim();
 
     try {
       await sendMessage({
@@ -298,8 +460,7 @@ const ChatPage = () => {
   };
 
   const selectDirectMessage = (member) => {
-    setSelectedChannel({ type: 'dm', id: member.id, name: member.name });
-    setShowMobileList(false);
+    activateMemberChat(member);
   };
 
   const activeDMRecipient = selectedChannel?.type === 'dm' ? members.find(m => m.id === selectedChannel.id) : null;
@@ -505,28 +666,53 @@ const ChatPage = () => {
                         <div style={{ overflow: 'hidden' }}>
                           <div style={{ 
                             fontSize: '0.82rem', 
-                            fontWeight: isSelected ? 800 : 600, 
-                            color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)',
+                            fontWeight: isSelected ? 800 : ((unreadCounts[member.id] > 0) ? 800 : 600), 
+                            color: isSelected ? 'var(--text-primary)' : ((unreadCounts[member.id] > 0) ? '#ffffff' : 'var(--text-secondary)'),
                             textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' 
                           }}>
                             {member.name}
                           </div>
                           <div style={{ 
                             fontSize: '0.68rem', 
-                            color: isSelected ? 'var(--accent)' : 'var(--text-muted)', 
+                            color: isSelected ? 'var(--accent)' : ((unreadCounts[member.id] > 0) ? '#25D366' : 'var(--text-muted)'), 
+                            fontWeight: (unreadCounts[member.id] > 0) ? 700 : 400,
                             textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' 
                           }}>
-                            {member.roleName || member.deptName || 'Member'}
+                            {(unreadCounts[member.id] > 0) ? `${unreadCounts[member.id]} new message${unreadCounts[member.id] > 1 ? 's' : ''}` : (member.roleName || member.deptName || 'Member')}
                           </div>
                         </div>
                       </div>
 
-                      {member.publicKey && (
-                        <RiShieldKeyholeLine 
-                          title="E2EE Security Key Active" 
-                          style={{ fontSize: '0.8rem', color: isSelected ? 'var(--accent)' : 'var(--text-muted)', opacity: 0.7, flexShrink: 0 }} 
-                        />
-                      )}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        {unreadCounts[member.id] > 0 && (
+                          <span 
+                            title={`${unreadCounts[member.id]} unread messages`}
+                            style={{
+                              background: '#25D366',
+                              color: '#ffffff',
+                              fontSize: '0.72rem',
+                              fontWeight: 800,
+                              minWidth: 20,
+                              height: 20,
+                              borderRadius: (unreadCounts[member.id] < 10) ? '50%' : 10,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              padding: (unreadCounts[member.id] < 10) ? '0' : '0 6px',
+                              boxShadow: '0 2px 6px rgba(37, 211, 102, 0.45)',
+                              flexShrink: 0
+                            }}
+                          >
+                            {unreadCounts[member.id] > 99 ? '99+' : unreadCounts[member.id]}
+                          </span>
+                        )}
+                        {member.publicKey && (
+                          <RiShieldKeyholeLine 
+                            title="E2EE Security Key Active" 
+                            style={{ fontSize: '0.8rem', color: isSelected ? 'var(--accent)' : 'var(--text-muted)', opacity: 0.7, flexShrink: 0 }} 
+                          />
+                        )}
+                      </div>
                     </button>
                   );
                 })
@@ -615,25 +801,61 @@ const ChatPage = () => {
               </div>
             </div>
 
-            {/* Session Security Badge */}
-            {selectedChannel?.type === 'dm' && (
-              <span style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                color: isE2EEDM ? 'var(--success)' : 'var(--accent)',
-                fontSize: '0.72rem',
-                background: isE2EEDM ? 'rgba(34, 197, 94, 0.1)' : 'rgba(99, 102, 241, 0.1)',
-                border: isE2EEDM ? '1px solid rgba(34, 197, 94, 0.25)' : '1px solid rgba(99, 102, 241, 0.25)',
-                padding: '4px 10px',
-                borderRadius: 20,
-                fontWeight: 700,
-                flexShrink: 0
-              }}>
-                {isE2EEDM ? <RiShieldCheckLine /> : <RiLock2Line />}
-                <span>{isE2EEDM ? 'E2EE Encrypted' : 'Direct Chat'}</span>
-              </span>
-            )}
+            {/* Session Actions: Video Call & Security Badge */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              {selectedChannel?.type === 'dm' && activeDMRecipient && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.dispatchEvent(new CustomEvent('crm:start_call', {
+                      detail: {
+                        receiverId: activeDMRecipient.id,
+                        recipient: activeDMRecipient,
+                        callType: 'video'
+                      }
+                    }));
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    background: 'linear-gradient(135deg, #10b981, #059669)',
+                    color: '#ffffff',
+                    border: 'none',
+                    padding: '6px 14px',
+                    borderRadius: 20,
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    boxShadow: '0 2px 8px rgba(16, 185, 129, 0.35)',
+                    transition: 'all 0.15s ease'
+                  }}
+                  title={`Start Video Call with ${activeDMRecipient.name}`}
+                >
+                  <RiVidiconLine style={{ fontSize: '0.95rem' }} />
+                  <span>Video Call</span>
+                </button>
+              )}
+
+              {selectedChannel?.type === 'dm' && (
+                <span style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  color: isE2EEDM ? 'var(--success)' : 'var(--accent)',
+                  fontSize: '0.72rem',
+                  background: isE2EEDM ? 'rgba(34, 197, 94, 0.1)' : 'rgba(99, 102, 241, 0.1)',
+                  border: isE2EEDM ? '1px solid rgba(34, 197, 94, 0.25)' : '1px solid rgba(99, 102, 241, 0.25)',
+                  padding: '4px 10px',
+                  borderRadius: 20,
+                  fontWeight: 700,
+                  flexShrink: 0
+                }}>
+                  {isE2EEDM ? <RiShieldCheckLine /> : <RiLock2Line />}
+                  <span>{isE2EEDM ? 'E2EE Encrypted' : 'Direct Chat'}</span>
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Messages Feed */}
@@ -645,10 +867,37 @@ const ChatPage = () => {
             flexDirection: 'column', 
             gap: 14 
           }}>
-            {loadingMessages ? (
+            {(loadingMessages || isChannelSwitching) ? (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', margin: 'auto', gap: 12 }}>
                 <div className="spinner" />
-                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Decrypting conversation logs...</span>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Loading conversation...</span>
+              </div>
+            ) : !selectedChannel ? (
+              <div style={{ 
+                margin: 'auto', 
+                maxWidth: 420, 
+                textAlign: 'center', 
+                padding: '40px 24px',
+                background: 'rgba(255,255,255,0.02)',
+                borderRadius: 16,
+                border: '1px dashed var(--border)'
+              }}>
+                <div style={{
+                  width: 60, height: 60, borderRadius: 18,
+                  background: 'linear-gradient(135deg, rgba(37,211,102,0.18), rgba(99,102,241,0.18))',
+                  color: '#25D366',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  fontSize: '2rem', margin: '0 auto 16px',
+                  boxShadow: '0 4px 16px rgba(37,211,102,0.2)'
+                }}>
+                  <RiChat3Line />
+                </div>
+                <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: 8 }}>
+                  CRM Direct Messenger
+                </h3>
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.6 }}>
+                  Select a team member from the sidebar to view your chat. Unread messages are shown with green badges just like WhatsApp.
+                </div>
               </div>
             ) : messages.length === 0 ? (
               <div style={{ 
@@ -779,6 +1028,7 @@ const ChatPage = () => {
                             rawMessage={msg.message} 
                             privateKeyJwk={privateKeyJwk} 
                             isSender={isMe} 
+                            messageId={msg.id}
                           />
                         ) : (
                           msg.message

@@ -18,16 +18,36 @@ router.get('/users', checkPermission('uam', 'users-list', 'canView'), async (req
         { email: { [Op.iLike]: `%${search}%` } }
       ];
     }
+    const isDirectorOrSuper = req.user.isSuperAdmin ||
+      req.user.role?.level === 'super_admin' ||
+      req.user.role?.level === 'org_admin' ||
+      (req.user.role?.name && req.user.role.name.toLowerCase().includes('director'));
+
     // Scope: super admin sees all, others scoped to their org
     if (!req.user.isSuperAdmin && req.user.organizationId)
       where.organizationId = req.user.organizationId;
 
-    // Optional filters for dropdowns (e.g. dept head selection)
-    if (companyId) where.companyId = companyId;
-    if (departmentId) where.departmentId = departmentId;
+    // Company filter: If companyId is passed (and not 'all'), filter by companyId or companyIds JSONB
+    if (companyId && companyId !== 'all') {
+      where[Op.or] = [
+        { companyId },
+        { companyIds: { [Op.contains]: [companyId] } }
+      ];
+    } else if (!isDirectorOrSuper && req.user.companyId && req.user.role?.level === 'company_admin') {
+      where[Op.or] = [
+        { companyId: req.user.companyId },
+        { companyIds: { [Op.contains]: [req.user.companyId] } }
+      ];
+    }
+
+    if (departmentId && departmentId !== 'all') where.departmentId = departmentId;
+
+    const parsedLimit = Math.max(1, Math.min(100, parseInt(limit, 10) || 10));
+    const parsedPage = Math.max(1, parseInt(page, 10) || 1);
 
     const { count, rows } = await User.findAndCountAll({
       where,
+      distinct: true,
       attributes: { exclude: ['password', 'resetOTP', 'resetOTPExpiry', 'resetToken', 'resetTokenExpiry'] },
       include: [
         { model: Role, as: 'role', attributes: ['id', 'name', 'code', 'level'] },
@@ -38,11 +58,18 @@ router.get('/users', checkPermission('uam', 'users-list', 'canView'), async (req
         { model: Department, as: 'headedDepartments', attributes: ['id', 'name', 'code'] }
       ],
       order: [['createdAt', 'DESC']],
-      limit: Number(limit),
-      offset: (Number(page) - 1) * Number(limit)
+      limit: parsedLimit,
+      offset: (parsedPage - 1) * parsedLimit
     });
 
-    res.json({ success: true, total: count, page: Number(page), limit: Number(limit), users: rows });
+    res.json({
+      success: true,
+      total: count,
+      page: parsedPage,
+      limit: parsedLimit,
+      totalPages: Math.ceil(count / parsedLimit) || 1,
+      users: rows
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }
@@ -94,7 +121,7 @@ router.get('/users/:id', checkPermission('uam', 'users-list', 'canView'), async 
 // POST /api/uam/users
 router.post('/users', checkPermission('uam', 'users-list', 'canCreate'), async (req, res) => {
   try {
-    const { name, email, password, phone, roleId, organizationId, companyId, departmentId, paidLeaves, casualLeaves, sickLeaves, baseSalary, monthlyLeaveQuota, managerId } = req.body;
+    const { name, email, password, phone, roleId, organizationId, companyId, companyIds, companyAccess, departmentId, paidLeaves, casualLeaves, sickLeaves, baseSalary, monthlyLeaveQuota, managerId, attendanceRequired } = req.body;
     if (!name || !email || !password || !roleId)
       return res.status(400).json({ success: false, message: 'Name, email, password and role are required' });
 
@@ -107,7 +134,15 @@ router.post('/users', checkPermission('uam', 'users-list', 'canCreate'), async (
       return res.status(403).json({ success: false, message: 'Cannot create Super Admin via UAM' });
 
     const targetOrgId = req.user.isSuperAdmin ? (organizationId || null) : (req.user.organizationId || null);
-    const targetCompanyId = (req.user.role?.level === 'company_admin') ? (req.user.companyId || null) : (companyId || null);
+    
+    // Resolve multi-company selection
+    const resolvedCompanyIds = Array.isArray(companyIds) 
+      ? Array.from(new Set(companyIds.filter(Boolean)))
+      : (companyId ? [companyId] : []);
+    const resolvedCompanyId = (req.user.role?.level === 'company_admin') 
+      ? (req.user.companyId || null) 
+      : (resolvedCompanyIds[0] || companyId || null);
+    const resolvedCompanyAccess = resolvedCompanyIds.length > 1 ? 'both' : (companyAccess || 'single');
 
     // Validate managerId within same organization
     let validManagerId = null;
@@ -126,8 +161,11 @@ router.post('/users', checkPermission('uam', 'users-list', 'canCreate'), async (
       name, email: email.toLowerCase(), password, phone,
       roleId,
       organizationId: targetOrgId,
-      companyId: targetCompanyId,
+      companyId: resolvedCompanyId,
+      companyIds: resolvedCompanyIds,
+      companyAccess: resolvedCompanyAccess,
       departmentId: departmentId || null,
+      attendanceRequired: attendanceRequired !== undefined ? Boolean(attendanceRequired) : true,
       paidLeaves: paidLeaves !== undefined && paidLeaves !== '' ? parseInt(paidLeaves, 10) : 12,
       casualLeaves: casualLeaves !== undefined && casualLeaves !== '' ? parseInt(casualLeaves, 10) : 10,
       sickLeaves: sickLeaves !== undefined && sickLeaves !== '' ? parseInt(sickLeaves, 10) : 8,
@@ -168,7 +206,7 @@ router.put('/users/:id', checkPermission('uam', 'users-list', 'canEdit'), async 
       return res.status(403).json({ success: false, message: 'Access denied: You cannot edit users from another organization' });
     }
 
-    const { name, email, phone, roleId, organizationId, companyId, departmentId, isActive, paidLeaves, casualLeaves, sickLeaves, baseSalary, monthlyLeaveQuota, managerId } = req.body;
+    const { name, email, phone, roleId, organizationId, companyId, companyIds, companyAccess, departmentId, isActive, attendanceRequired, paidLeaves, casualLeaves, sickLeaves, baseSalary, monthlyLeaveQuota, managerId } = req.body;
 
     if (roleId) {
       const role = await Role.findByPk(roleId);
@@ -184,9 +222,22 @@ router.put('/users/:id', checkPermission('uam', 'users-list', 'canEdit'), async 
     if (phone !== undefined) updates.phone = phone;
     if (roleId) updates.roleId = roleId;
     if (req.user.isSuperAdmin && organizationId !== undefined) updates.organizationId = organizationId || null;
-    if (companyId !== undefined) updates.companyId = companyId || null;
+    
+    if (companyIds !== undefined) {
+      const nextCompanyIds = Array.isArray(companyIds) ? Array.from(new Set(companyIds.filter(Boolean))) : (companyId ? [companyId] : []);
+      updates.companyIds = nextCompanyIds;
+      updates.companyId = nextCompanyIds[0] || null;
+      updates.companyAccess = nextCompanyIds.length > 1 ? 'both' : (nextCompanyIds.length === 1 ? 'single' : (companyAccess || 'single'));
+    } else if (companyId !== undefined) {
+      updates.companyId = companyId || null;
+      updates.companyIds = companyId ? [companyId] : [];
+      if (companyAccess !== undefined) updates.companyAccess = companyAccess === 'both' ? 'both' : 'single';
+    } else if (companyAccess !== undefined) {
+      updates.companyAccess = companyAccess === 'both' ? 'both' : 'single';
+    }
     if (departmentId !== undefined) updates.departmentId = departmentId || null;
     if (isActive !== undefined) updates.isActive = isActive;
+    if (attendanceRequired !== undefined) updates.attendanceRequired = Boolean(attendanceRequired);
     if (paidLeaves !== undefined) updates.paidLeaves = paidLeaves === '' ? 0 : parseInt(paidLeaves, 10);
     if (casualLeaves !== undefined) updates.casualLeaves = casualLeaves === '' ? 0 : parseInt(casualLeaves, 10);
     if (sickLeaves !== undefined) updates.sickLeaves = sickLeaves === '' ? 0 : parseInt(sickLeaves, 10);
@@ -230,6 +281,36 @@ router.put('/users/:id', checkPermission('uam', 'users-list', 'canEdit'), async 
     });
 
     res.json({ success: true, message: 'User updated successfully', user: updated });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+  }
+});
+
+// PATCH /api/uam/users/:id/attendance-requirement
+router.patch('/users/:id/attendance-requirement', checkPermission('uam', 'users-list', 'canEdit'), async (req, res) => {
+  try {
+    const user = await User.findByPk(req.params.id);
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+    if (user.isSuperAdmin) return res.status(403).json({ success: false, message: 'Cannot edit Super Admin' });
+
+    if (!req.user.isSuperAdmin && user.organizationId && req.user.organizationId && user.organizationId !== req.user.organizationId) {
+      return res.status(403).json({ success: false, message: 'Access denied: You cannot edit users from another organization' });
+    }
+
+    const { attendanceRequired } = req.body;
+    const isRequired = attendanceRequired === undefined ? true : Boolean(attendanceRequired);
+    await user.update({ attendanceRequired: isRequired });
+
+    const { logAction } = require('../utils/auditLogger');
+    await logAction(req, 'UPDATE', 'uam', user.id, user.name, {
+      description: `Updated attendance requirement for ${user.name} to ${isRequired ? 'Required' : 'Not Required'}`
+    });
+
+    res.json({
+      success: true,
+      message: `Attendance requirement set to ${isRequired ? 'Required' : 'Not Required'}`,
+      attendanceRequired: user.attendanceRequired
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }

@@ -20,14 +20,25 @@ router.get('/', superAdminOnly, checkPermission('organizations', 'organizations-
       ];
     }
     
+    const parsedLimit = Math.max(1, Math.min(100, parseInt(limit, 10) || 10));
+    const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+
     const { count, rows } = await Organization.findAndCountAll({
       where,
+      distinct: true,
       order: [['createdAt', 'DESC']],
-      limit: Number(limit),
-      offset: (Number(page) - 1) * Number(limit)
+      limit: parsedLimit,
+      offset: (parsedPage - 1) * parsedLimit
     });
     
-    res.json({ success: true, total: count, organizations: rows });
+    res.json({
+      success: true,
+      total: count,
+      page: parsedPage,
+      limit: parsedLimit,
+      totalPages: Math.ceil(count / parsedLimit) || 1,
+      organizations: rows
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }

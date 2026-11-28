@@ -10,13 +10,21 @@ const MODULE_SCREENS = {
   dashboard: [
     'dashboard-home',
     'dashboard-all',
+    'dashboard-date-filter',
+    'dashboard-user-filter',
     'leads-widget',
     'calls-widget',
     'interested-leads-widget',
     'projects-widget',
     'pending-projects-widget',
     'completed-projects-widget',
+    'quote-sent-count-card',
+    'quote-sent-count-card-team',
+    'quote-sent-value-card',
+    'quote-sent-value-card-team',
     'total-profit-card',
+    'total-value-card',
+    'overall-balance-card',
     'monthly-profit-card',
     'deductions-card',
     'net-profit-card',
@@ -28,7 +36,9 @@ const MODULE_SCREENS = {
     'pending-designs-widget',
     'completed-designs-widget',
     'change-designs-widget',
-    'total-designs-widget'
+    'total-designs-widget',
+    'top-performers-widget',
+    'upcoming-expos-widget'
   ],
   uam: ['users-list', 'user-create', 'user-edit', 'audit-logs-list', 'staff-summary', 'staff-summary-dept', 'staff-summary-all'],
   roles: ['roles-list', 'role-create', 'role-edit'],
@@ -36,19 +46,44 @@ const MODULE_SCREENS = {
   organizations: ['organizations-list', 'organization-create', 'organization-edit'],
   companies: ['companies-list', 'company-create', 'company-edit'],
   departments: ['departments-list', 'department-create', 'department-edit'],
-  leads: ['leads-list', 'lead-create', 'lead-edit', 'lead-delete'],
+  leads: ['leads-list', 'leads-all', 'leads-company-switch', 'lead-fields', 'lead-create', 'lead-edit', 'lead-delete', 'lead-edit-upload-date'],
   quotations: ['quotations-list', 'quotation-create', 'quotation-export'],
-  performance: ['performance-view', 'performance-team', 'performance-all-departments'],
+  performance: ['performance-view', 'performance-team', 'performance-all-departments', 'leaderboard-view'],
   closed_sales: [
     'closed-sales-list',
     'closed-sales-all',
+    'closed-sales-filters',
+    'closed-sales-name-filter',
+    'closed-sales-sort',
+    // Cards
+    'closed-sales-card-base-value',
+    'closed-sales-card-gst',
+    'closed-sales-card-tds',
+    'closed-sales-card-total-value',
+    'closed-sales-card-paid',
+    'closed-sales-card-balance',
+    'closed-sales-card-vendor',
+    // Columns
     'closed-sales-value',
+    'closed-sales-gst-view',
+    'closed-sales-tds-view',
+    'closed-sales-total-value',
     'closed-sales-paid',
     'closed-sales-balance',
-    'closed-sales-vendor-payout'
+    'closed-sales-vendor-payout',
+    // Actions
+    'closed-sales-tax-calc'
   ],
   design: ['design-list', 'my-projects-list', 'completed-models-list'],
-  attendance: ['attendance-list', 'attendance-team', 'attendance-all-departments'],
+  attendance: [
+    'attendance-list',
+    'attendance-my-corrections',
+    'attendance-correction-approvals',
+    'attendance-payroll',
+    'attendance-team',
+    'attendance-all-departments',
+    'attendance-holidays'
+  ],
   chat: ['chat-room', 'chat-workspaces']
 };
 

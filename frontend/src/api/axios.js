@@ -15,7 +15,15 @@ api.interceptors.request.use((config) => {
   // so axios can automatically set multipart/form-data with the correct boundary.
   // Also remove 30s timeout for file uploads so large (up to 2GB) transfers complete smoothly.
   if (config.data instanceof FormData) {
-    delete config.headers['Content-Type'];
+    if (config.headers) {
+      if (typeof config.headers.delete === 'function') {
+        config.headers.delete('Content-Type');
+        config.headers.delete('content-type');
+      } else {
+        delete config.headers['Content-Type'];
+        delete config.headers['content-type'];
+      }
+    }
     if (!config.timeout || config.timeout === 30000) {
       config.timeout = 0; // Unlimited timeout for file uploads
     }
@@ -28,11 +36,28 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    const isLoginEndpoint = error.config?.url?.includes('/auth/login');
-    if (error.response?.status === 401 && !isLoginEndpoint) {
+    const url = error.config?.url || '';
+    const isAuthEndpoint = url.includes('/auth/login') ||
+                           url.includes('/auth/forgot-password') ||
+                           url.includes('/auth/verify-otp') ||
+                           url.includes('/auth/reset-password') ||
+                           url.includes('/notifications/');
+
+    if (error.response?.status === 401 && !isAuthEndpoint) {
       localStorage.removeItem('crm_token');
       localStorage.removeItem('crm_user');
-      window.location.href = '/login';
+      localStorage.removeItem('crm_saved_credentials');
+
+      if (typeof window !== 'undefined') {
+        const currentPath = window.location.pathname;
+        // Never trigger redirect or reload if already on the login page!
+        if (currentPath !== '/login') {
+          const search = window.location.search;
+          const fullPath = currentPath + search;
+          const redirectParam = fullPath && fullPath !== '/' ? `?redirect=${encodeURIComponent(fullPath)}` : '';
+          window.location.href = `/login${redirectParam}`;
+        }
+      }
     }
     return Promise.reject(error);
   }

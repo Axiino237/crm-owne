@@ -21,6 +21,10 @@ const ChatMessage = sequelize.define('ChatMessage', {
     type: DataTypes.TEXT,
     allowNull: false
   },
+  isRead: {
+    type: DataTypes.BOOLEAN,
+    defaultValue: false
+  },
   chatServerId: {
     type: DataTypes.UUID,
     allowNull: true,

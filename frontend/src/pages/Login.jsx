@@ -22,30 +22,37 @@ const LoginPage = () => {
   const [loginError, setLoginError] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
 
+  // Helper to determine redirect destination (respects ?redirect=... query param)
+  const getDestination = (targetUser, targetPerms) => {
+    try {
+      const searchParams = new URLSearchParams(window.location.search);
+      const redirectUrl = searchParams.get('redirect');
+      if (redirectUrl && redirectUrl.startsWith('/') && !redirectUrl.startsWith('//')) {
+        return redirectUrl;
+      }
+    } catch {}
+    return getFirstAuthorizedPath(targetUser, targetPerms);
+  };
+
   // If user already has an active session, skip asking for password and redirect immediately
   useEffect(() => {
     if (!authLoading && user) {
-      const targetRoute = getFirstAuthorizedPath(user);
+      const targetRoute = getDestination(user);
       navigate(targetRoute, { replace: true });
     }
-  }, [user, authLoading, navigate, getFirstAuthorizedPath]);
+  }, [user, authLoading, navigate]);
 
-  // Load saved session credentials so user never has to re-type password
+  // Load saved email if remembered (passwords are NEVER stored in localStorage for security & session isolation)
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('crm_saved_credentials');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed?.email) {
-          setLoginForm({
-            email: parsed.email || '',
-            password: parsed.password || ''
-          });
-          setRememberMe(true);
-        }
+      localStorage.removeItem('crm_saved_credentials'); // Clean up any stale legacy saved passwords
+      const rememberedEmail = localStorage.getItem('crm_remembered_email');
+      if (rememberedEmail) {
+        setLoginForm(prev => ({ ...prev, email: rememberedEmail }));
+        setRememberMe(true);
       }
     } catch (e) {
-      console.warn('Could not load saved credentials', e);
+      console.warn('Could not load remembered email', e);
     }
   }, []);
 
@@ -67,17 +74,15 @@ const LoginPage = () => {
     try {
       const loginData = await login(loginForm.email, loginForm.password);
 
-      // Save credentials persistently in session so user is never asked again
+      // Remember email if requested; passwords are never stored in localStorage
       if (rememberMe) {
-        localStorage.setItem('crm_saved_credentials', JSON.stringify({
-          email: loginForm.email,
-          password: loginForm.password
-        }));
+        localStorage.setItem('crm_remembered_email', loginForm.email);
       } else {
-        localStorage.removeItem('crm_saved_credentials');
+        localStorage.removeItem('crm_remembered_email');
       }
+      localStorage.removeItem('crm_saved_credentials');
 
-      const targetRoute = getFirstAuthorizedPath(loginData.user, loginData.permissions);
+      const targetRoute = getDestination(loginData.user, loginData.permissions);
       navigate(targetRoute, { replace: true });
     } catch (err) {
       setLoginError(err.response?.data?.message || 'Login failed. Please check your credentials.');
@@ -230,6 +235,7 @@ const LoginPage = () => {
                     onChange={e => setLoginForm(p => ({ ...p, email: e.target.value }))}
                     required
                     autoFocus
+                    autoComplete="email"
                     id="login-email"
                   />
                 </div>
@@ -246,6 +252,7 @@ const LoginPage = () => {
                     value={loginForm.password}
                     onChange={e => setLoginForm(p => ({ ...p, password: e.target.value }))}
                     required
+                    autoComplete="current-password"
                     id="login-password"
                   />
                   <button type="button" className="input-action" onClick={() => setShowPass(!showPass)}>
@@ -262,7 +269,7 @@ const LoginPage = () => {
                     onChange={e => setRememberMe(e.target.checked)}
                     style={{ accentColor: 'var(--accent)', cursor: 'pointer', width: 15, height: 15 }}
                   />
-                  <span>Save password & keep signed in</span>
+                  <span>Remember email</span>
                 </label>
                 <span className="forgot-link" onClick={() => setView('forgot')}>
                   Forgot Password?

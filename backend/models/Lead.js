@@ -18,23 +18,7 @@ const Lead = sequelize.define('Lead', {
   email: DataTypes.STRING,
   phone: DataTypes.STRING,
   status: {
-    type: DataTypes.ENUM(
-      'new',
-      'not_answering',
-      'number_busy',
-      'not_interested',
-      'not_participating',
-      'requirement_received',
-      'call_back',
-      'follow_ups',
-      'design_sent',
-      'quote_sent',
-      'converted',
-      'sales_closed',
-      'contacted',
-      'qualified',
-      'lost'
-    ),
+    type: DataTypes.STRING(100),
     defaultValue: 'new'
   },
   expo: {
@@ -54,6 +38,19 @@ const Lead = sequelize.define('Lead', {
   lastContactedDate: DataTypes.DATEONLY,
   nextFollowUp: DataTypes.DATEONLY,
   alternatePhone: DataTypes.STRING,
+  expoDate: {
+    type: DataTypes.DATEONLY,
+    allowNull: true
+  },
+  productionDate: {
+    type: DataTypes.DATEONLY,
+    allowNull: true
+  },
+  expoId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: { model: 'crm_expos', key: 'id' }
+  },
   assignedTo: {
     type: DataTypes.UUID,
     allowNull: true,
@@ -64,6 +61,15 @@ const Lead = sequelize.define('Lead', {
     allowNull: true,
     references: { model: 'crm_organizations', key: 'id' }
   },
+  companyId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: { model: 'crm_companies', key: 'id' }
+  },
+  customFields: {
+    type: DataTypes.JSONB,
+    defaultValue: {}
+  },
   paidAmount: {
     type: DataTypes.DECIMAL(12, 2),
     defaultValue: 0.00
@@ -71,6 +77,26 @@ const Lead = sequelize.define('Lead', {
   vendorPaidAmount: {
     type: DataTypes.DECIMAL(12, 2),
     defaultValue: 0.00
+  },
+  applyGst: {
+    type: DataTypes.BOOLEAN,
+    defaultValue: false
+  },
+  applyTds: {
+    type: DataTypes.BOOLEAN,
+    defaultValue: false
+  },
+  gstAmount: {
+    type: DataTypes.DECIMAL(12, 2),
+    defaultValue: 0.00
+  },
+  tdsAmount: {
+    type: DataTypes.DECIMAL(12, 2),
+    defaultValue: 0.00
+  },
+  totalValue: {
+    type: DataTypes.DECIMAL(12, 2),
+    defaultValue: null
   },
   designStatus: {
     type: DataTypes.ENUM('pending', 'completed', 'change'),

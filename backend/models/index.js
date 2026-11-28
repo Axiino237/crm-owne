@@ -15,6 +15,9 @@ const Holiday = require('./Holiday');
 const ChatServer = require('./ChatServer');
 const ChatMessage = require('./ChatMessage');
 const AttendanceRegularization = require('./AttendanceRegularization');
+const PushSubscription = require('./PushSubscription');
+const Expo = require('./Expo');
+const LeadStatus = require('./LeadStatus');
 
 // ---- Associations ----
 
@@ -51,6 +54,13 @@ Department.hasMany(User, { foreignKey: 'departmentId', as: 'members' });
 // Lead associations
 Lead.belongsTo(User, { foreignKey: 'assignedTo', as: 'assignee', constraints: false });
 Lead.belongsTo(Organization, { foreignKey: 'organizationId', as: 'organization', constraints: false });
+Lead.belongsTo(Company, { foreignKey: 'companyId', as: 'company', constraints: false });
+Company.hasMany(Lead, { foreignKey: 'companyId', as: 'leads', constraints: false });
+Company.hasMany(LeadStatus, { foreignKey: 'companyId', as: 'statuses', constraints: false });
+LeadStatus.belongsTo(Company, { foreignKey: 'companyId', as: 'company', constraints: false });
+Lead.belongsTo(Expo, { foreignKey: 'expoId', as: 'expoMaster', constraints: false });
+Expo.hasMany(Lead, { foreignKey: 'expoId', as: 'leads', constraints: false });
+Expo.belongsTo(Organization, { foreignKey: 'organizationId', as: 'organization', constraints: false });
 
 // DesignOrder associations
 DesignOrder.belongsTo(Lead, { foreignKey: 'leadId', as: 'lead', constraints: false });
@@ -89,6 +99,10 @@ ChatMessage.belongsTo(User, { foreignKey: 'receiverId', as: 'receiver', constrai
 ChatMessage.belongsTo(ChatServer, { foreignKey: 'chatServerId', constraints: false });
 ChatMessage.belongsTo(Company, { foreignKey: 'companyId', constraints: false });
 
+// PushSubscription associations
+PushSubscription.belongsTo(User, { foreignKey: 'userId', as: 'user', onDelete: 'CASCADE' });
+User.hasMany(PushSubscription, { foreignKey: 'userId', as: 'pushSubscriptions', onDelete: 'CASCADE' });
+
 module.exports = { 
-  User, Role, Permission, Organization, Company, Department, Lead, Project, DesignOrder, AuditLog, Attendance, LeaveRequest, AttendanceRegularization, Holiday, ChatServer, ChatMessage 
+  User, Role, Permission, Organization, Company, Department, Lead, Project, DesignOrder, AuditLog, Attendance, LeaveRequest, AttendanceRegularization, Holiday, ChatServer, ChatMessage, PushSubscription, Expo, LeadStatus 
 };

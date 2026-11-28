@@ -356,7 +356,7 @@ const LeavesPage = () => {
               <div style={{ textAlign: 'center', padding: '20px', color: 'var(--text-secondary)' }}>No pending or team leave requests found.</div>
             ) : (
               <div className="table-wrapper">
-                <table className="table">
+                <table className="table table-sticky-actions">
                   <thead>
                     <tr>
                       <th>Applicant</th>

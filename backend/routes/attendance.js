@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { Attendance, User, Department, Role, LeaveRequest, AttendanceRegularization, Holiday, Organization } = require('../models');
+const { Attendance, User, Department, Role, LeaveRequest, AttendanceRegularization, Holiday, Organization, Permission } = require('../models');
 const { protect } = require('../middleware/auth');
 const { checkPermission } = require('../middleware/permission');
 const { Op } = require('sequelize');
@@ -33,6 +33,28 @@ const isLateCheckIn = (d = new Date(), cutoffTime = '09:30:59') => {
   return timeStr > cutoffTime;
 };
 
+// ── Helper: Check if check-in is strictly after critical 09:45 AM cutoff (triggers 5-day late penalty rule) ──
+const isCriticalLateCheckIn = (d = new Date()) => {
+  return isLateCheckIn(d, '09:45:59');
+};
+
+// ── Helper: Parse Date or Time accurately into Asia/Kolkata (+05:30) ──
+const parseISTDateTime = (dateStr, timeInput) => {
+  if (!timeInput) return null;
+  const s = String(timeInput).trim();
+  if (s.includes('+') || s.endsWith('Z')) {
+    return new Date(s);
+  }
+  if (s.includes('T')) {
+    const parts = s.split('T');
+    const d = parts[0];
+    const t = parts[1].length === 5 ? `${parts[1]}:00` : parts[1].slice(0, 8);
+    return new Date(`${d}T${t}+05:30`);
+  }
+  const cleanTime = s.length === 5 ? `${s}:00` : s;
+  return new Date(`${dateStr}T${cleanTime}+05:30`);
+};
+
 // @desc   Check-in for today
 // @route  POST /api/attendance/check-in
 router.post('/check-in', async (req, res) => {
@@ -45,12 +67,19 @@ router.post('/check-in', async (req, res) => {
     });
 
     if (existing) {
-      return res.status(400).json({ success: false, message: 'You have already checked in for today' });
+      return res.status(400).json({ 
+        success: false, 
+        message: 'You have already checked in for today',
+        attendance: existing,
+        todayLog: existing
+      });
     }
 
-    // Determine status (Shift cutoff: 09:30 AM IST)
+    // Determine status (Shift cutoff: 09:30 AM IST) - On Sunday, check-in is recorded as present (Sunday Duty)
     const now = new Date();
-    const isLate = isLateCheckIn(now, '09:30:59');
+    const dayOfWeek = new Date(now.toLocaleString('en-US', { timeZone: TIMEZONE })).getDay();
+    const isSunday = dayOfWeek === 0;
+    const isLate = isSunday ? false : isLateCheckIn(now, '09:30:59');
     const status = isLate ? 'late' : 'present';
 
     const attendance = await Attendance.create({
@@ -58,11 +87,14 @@ router.post('/check-in', async (req, res) => {
       date: todayStr,
       checkIn: now,
       status,
+      notes: isSunday ? 'Sunday Duty' : null,
       organizationId: req.user.organizationId
     });
 
-    const statusMsg = isLate ? 'Checked in successfully (Marked as Late - after 09:30 AM)' : 'Checked in successfully as present';
-    res.status(201).json({ success: true, message: statusMsg, attendance });
+    const statusMsg = isSunday
+      ? 'Checked in successfully for Sunday Duty'
+      : (isLate ? 'Checked in successfully (Marked as Late - after 09:30 AM)' : 'Checked in successfully as present');
+    res.status(201).json({ success: true, message: statusMsg, attendance, todayLog: attendance });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error during check-in', error: error.message });
   }
@@ -83,24 +115,108 @@ router.post('/check-out', async (req, res) => {
     }
 
     if (attendance.checkOut) {
-      return res.status(400).json({ success: false, message: 'You have already checked out for today' });
+      // If checkOut is in the future due to an extended shift, allow checking out now
+      const checkOutMs = new Date(attendance.checkOut).getTime();
+      const nowMs = Date.now();
+      if (checkOutMs > nowMs || req.body?.force) {
+        await attendance.update({
+          checkOut: new Date()
+        });
+        return res.json({ success: true, message: 'Shift ended at current time', attendance, todayLog: attendance });
+      }
+
+      return res.status(400).json({ 
+        success: false, 
+        message: 'You have already checked out for today',
+        attendance,
+        todayLog: attendance
+      });
     }
 
     await attendance.update({
       checkOut: new Date()
     });
 
-    res.json({ success: true, message: 'Checked out successfully', attendance });
+    res.json({ success: true, message: 'Checked out successfully', attendance, todayLog: attendance });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error during check-out', error: error.message });
   }
+});
+
+// @desc   Extend today's shift after check-out or add overtime hours
+// @route  POST /api/attendance/extend-session
+router.post('/extend-session', async (req, res) => {
+  try {
+    const { hours } = req.body;
+    const addHours = parseFloat(hours);
+    if (!addHours || addHours <= 0 || addHours > 12) {
+      return res.status(400).json({ success: false, message: 'Extension hours must be between 0.5 and 12 hours' });
+    }
+
+    const todayStr = getLocalDateString();
+    const attendance = await Attendance.findOne({
+      where: { userId: req.user.id, date: todayStr }
+    });
+
+    if (!attendance) {
+      return res.status(400).json({ success: false, message: 'No attendance record found for today' });
+    }
+
+    // Base time: If user is checked out, extend from checkOut or now (whichever is later)
+    // If not checked out, extend from now
+    const baseMs = attendance.checkOut ? Math.max(new Date(attendance.checkOut).getTime(), Date.now()) : Date.now();
+    const newCheckOut = new Date(baseMs + addHours * 60 * 60 * 1000);
+
+    const extraNote = `Shift extended by +${addHours} hr(s) on ${new Date().toLocaleTimeString('en-IN', { timeZone: TIMEZONE })}`;
+    const updatedNotes = attendance.notes ? `${attendance.notes}; ${extraNote}` : extraNote;
+
+    await attendance.update({
+      checkOut: newCheckOut,
+      notes: updatedNotes
+    });
+
+    res.json({
+      success: true,
+      message: `Shift extended by ${addHours} hr(s) successfully! Total work duration updated.`,
+      attendance,
+      todayLog: attendance
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error extending session', error: error.message });
+  }
+});
+
+// @desc   Get authoritative server time & today's IST status
+// @route  GET /api/attendance/server-time
+router.get('/server-time', (req, res) => {
+  const now = new Date();
+  const todayStr = getLocalDateString(now);
+  const isLate = isLateCheckIn(now, '09:30:59');
+  const serverYear = parseInt(new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric' }).format(now), 10);
+  const serverMonth = parseInt(new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, month: 'numeric' }).format(now), 10);
+  res.json({
+    success: true,
+    serverTime: now.toISOString(),
+    serverDate: todayStr,
+    serverYear,
+    serverMonth,
+    timeZone: TIMEZONE,
+    isPastShiftStart: isLate
+  });
 });
 
 // @desc   Get current user's monthly attendance summary
 // @route  GET /api/attendance/my-summary
 router.get('/my-summary', async (req, res) => {
   try {
-    const { year = new Date().getFullYear(), month = new Date().getMonth() + 1 } = req.query;
+    const now = new Date();
+    const serverYear = parseInt(new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric' }).format(now), 10);
+    const serverMonth = parseInt(new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, month: 'numeric' }).format(now), 10);
+    const todayStr = getLocalDateString(now);
+    const isLate = isLateCheckIn(now, '09:30:59');
+
+    const year = parseInt(req.query.year || serverYear, 10);
+    const month = parseInt(req.query.month || serverMonth, 10);
 
     const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
     const lastDay = new Date(year, month, 0).getDate();
@@ -154,14 +270,51 @@ router.get('/my-summary', async (req, res) => {
 
     const hasTeamAccess = (managedUsersCount > 0) || deptScope.isDeptHead || (userRole === 'dept_manager') || isAdmin || hasTeamPerm;
 
+    // Query today's attendance record explicitly to avoid timezone mismatches
+    const todayRecord = await Attendance.findOne({
+      where: { userId: req.user.id, date: todayStr }
+    });
+
+    // ── Calculate Late Arrival Metrics (>09:30 AM is normal late, >09:45 AM triggers 5-day deduction rule) ──
+    let criticalLateCount = 0;
+    let normalLateCount = 0;
+    logs.forEach(l => {
+      if (!l.checkIn) return;
+      const logDate = new Date(l.date || l.checkIn);
+      if (logDate.getDay() === 0) return; // Skip Sundays (voluntary duty)
+      const checkInIST = new Date(l.checkIn).toLocaleTimeString('en-GB', {
+        timeZone: TIMEZONE,
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+      if (checkInIST > '09:45:59') {
+        criticalLateCount++;
+      } else if (checkInIST > '09:30:59') {
+        normalLateCount++;
+      }
+    });
+    const latePenaltyUnits = Math.floor(criticalLateCount / 5);
+
     res.json({ 
       success: true, 
+      serverTime: now.toISOString(),
+      serverDate: todayStr,
+      serverYear,
+      serverMonth,
+      isPastShiftStart: isLate,
+      timeZone: TIMEZONE,
       logs, 
+      todayLog: todayRecord,
       leaves, 
       holidays, 
       hasTeamAccess, 
       managedUsersCount,
-      managedDeptIds: deptScope.managedDeptIds
+      managedDeptIds: deptScope.managedDeptIds,
+      criticalLateCount,
+      normalLateCount,
+      latePenaltyUnits
     });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error retrieving summary', error: error.message });
@@ -219,8 +372,11 @@ router.get('/team-today', async (req, res) => {
 
     let targetDeptId = req.query.departmentId || null;
 
-    // Build user query scope
-    const userWhere = { isActive: true };
+    // Build user query scope - exclude staff exempt from attendance tracking
+    const userWhere = { 
+      isActive: true,
+      attendanceRequired: { [Op.ne]: false }
+    };
     if (!req.user.isSuperAdmin && req.user.organizationId) {
       userWhere.organizationId = req.user.organizationId;
     }
@@ -308,6 +464,11 @@ router.get('/team-today', async (req, res) => {
     let teamAttendance = [];
 
     if (!isRange) {
+      // Check if effectiveStartDate is Sunday (all Sundays are leave/off unless checked in)
+      const [sYear, sMonth, sDay] = effectiveStartDate.split('-').map(Number);
+      const dayOfWeek = new Date(sYear, sMonth - 1, sDay).getDay();
+      const isSunday = dayOfWeek === 0;
+
       // Single Day mapping: show all scoped users
       teamAttendance = deptUsers.map(user => {
         const log = attendanceLogs.find(l => l.userId === user.id);
@@ -319,13 +480,21 @@ router.get('/team-today', async (req, res) => {
           email: user.email,
           department: user.department?.name || 'Unassigned',
           role: user.role?.name || 'User',
+          isSunday,
           log: log ? {
             id: log.id,
             date: log.date,
             status: log.status,
             checkIn: log.checkIn,
             checkOut: log.checkOut,
-            notes: log.notes
+            notes: isSunday ? (log.notes || 'Sunday Duty') : log.notes
+          } : (isSunday ? {
+            id: `sunday_${user.id}_${effectiveStartDate}`,
+            date: effectiveStartDate,
+            status: 'weekly_off',
+            checkIn: null,
+            checkOut: null,
+            notes: 'Sunday Weekly Off'
           } : (leave ? {
             id: `leave_${leave.id}`,
             date: effectiveStartDate,
@@ -333,7 +502,7 @@ router.get('/team-today', async (req, res) => {
             checkIn: null,
             checkOut: null,
             notes: leave.leaveType ? `Approved ${leave.leaveType} leave` : 'On Leave'
-          } : null)
+          } : null))
         };
       });
     } else {
@@ -522,7 +691,31 @@ router.post('/leave-request', async (req, res) => {
       });
     }
 
-    const isLossOfPay = (alreadyUsedDays + requestedDays) > monthlyQuota;
+    // Count critical late check-ins (>09:45 AM, excluding Sundays) for the target month
+    const monthLogs = await Attendance.findAll({
+      where: {
+        userId: req.user.id,
+        date: { [Op.between]: [monthStart, monthEnd] },
+        checkIn: { [Op.ne]: null }
+      }
+    });
+
+    let criticalLateDays = 0;
+    monthLogs.forEach(l => {
+      const logDate = new Date(l.date || l.checkIn);
+      if (logDate.getDay() === 0) return; // Skip Sundays
+      const checkInIST = new Date(l.checkIn).toLocaleTimeString('en-GB', {
+        timeZone: TIMEZONE,
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+      if (checkInIST > '09:45:59') criticalLateDays++;
+    });
+
+    const latePenaltyUnits = Math.floor(criticalLateDays / 5);
+    const isLossOfPay = (alreadyUsedDays + requestedDays + latePenaltyUnits) > monthlyQuota;
 
     const leave = await LeaveRequest.create({
       userId: req.user.id,
@@ -603,6 +796,29 @@ router.get('/leave-requests/my', async (req, res) => {
       }
     });
 
+    // Also fetch this month's check-ins to factor in late penalties (>09:45 AM)
+    const monthLogs = await Attendance.findAll({
+      where: {
+        userId: req.user.id,
+        date: { [Op.between]: [currMonthStart, currMonthEnd] },
+        checkIn: { [Op.ne]: null }
+      }
+    });
+    let criticalLateDays = 0;
+    monthLogs.forEach(l => {
+      const logDate = new Date(l.date || l.checkIn);
+      if (logDate.getDay() === 0) return; // Skip Sundays
+      const checkInIST = new Date(l.checkIn).toLocaleTimeString('en-GB', {
+        timeZone: TIMEZONE,
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+      if (checkInIST > '09:45:59') criticalLateDays++;
+    });
+    const latePenaltyUnits = Math.floor(criticalLateDays / 5);
+
     const balances = {
       paid: {
         allocated: paidQuota,
@@ -622,7 +838,9 @@ router.get('/leave-requests/my', async (req, res) => {
       monthly: {
         quota: monthlyQuota,
         used: thisMonthUsed,
-        remaining: Math.max(0, monthlyQuota - thisMonthUsed)
+        criticalLateDays,
+        latePenaltyUnits,
+        remaining: Math.max(0, monthlyQuota - (thisMonthUsed + latePenaltyUnits))
       }
     };
 
@@ -779,7 +997,12 @@ router.put('/leave-request/:id/status', async (req, res) => {
 router.get('/holidays', async (req, res) => {
   try {
     const holidays = await Holiday.findAll({
-      where: req.user.isSuperAdmin ? {} : { organizationId: req.user.organizationId },
+      where: req.user.isSuperAdmin ? {} : {
+        [Op.or]: [
+          { organizationId: req.user.organizationId },
+          { organizationId: null }
+        ]
+      },
       order: [['date', 'ASC']]
     });
     res.json({ success: true, holidays });
@@ -788,15 +1011,22 @@ router.get('/holidays', async (req, res) => {
   }
 });
 
-// @desc   Create a new holiday (Admin only)
+// @desc   Create a new holiday (Admin or attendance-holidays permission)
 // @route  POST /api/attendance/holiday
 router.post('/holiday', async (req, res) => {
   try {
     const userRole = req.user.role?.level;
-    const isAdmin = ['super_admin', 'org_admin', 'company_admin'].includes(userRole) || req.user.isSuperAdmin;
+    const isSuper = ['super_admin', 'org_admin', 'company_admin'].includes(userRole) || req.user.isSuperAdmin;
+    let hasHolidayPerm = isSuper;
+    if (!hasHolidayPerm && req.user.roleId) {
+      const perm = await Permission.findOne({
+        where: { roleId: req.user.roleId, module: 'attendance', screen: 'attendance-holidays' }
+      });
+      if (perm && (perm.canCreate || perm.canEdit || perm.canView)) hasHolidayPerm = true;
+    }
 
-    if (!isAdmin) {
-      return res.status(403).json({ success: false, message: 'Access denied: Admin permissions required' });
+    if (!hasHolidayPerm) {
+      return res.status(403).json({ success: false, message: 'Access denied: Permission to create holidays required' });
     }
 
     const { name, date, type, description } = req.body;
@@ -804,29 +1034,46 @@ router.post('/holiday', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Name and date are required' });
     }
 
+    // Clean and validate date string
+    const cleanDate = String(date).split('T')[0].trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+      return res.status(400).json({ success: false, message: 'Invalid date format. Expected YYYY-MM-DD' });
+    }
+
+    const allowedTypes = ['public', 'restricted', 'company'];
+    const holidayType = allowedTypes.includes(type) ? type : 'public';
+
     const holiday = await Holiday.create({
-      name,
-      date,
-      type: type || 'public',
-      description,
-      organizationId: req.user.organizationId
+      name: String(name).trim(),
+      date: cleanDate,
+      type: holidayType,
+      description: description ? String(description).trim() : null,
+      organizationId: req.user.organizationId || null
     });
 
     res.status(201).json({ success: true, message: 'Holiday created successfully', holiday });
   } catch (error) {
+    console.error('Error creating holiday:', error);
     res.status(500).json({ success: false, message: 'Server error creating holiday', error: error.message });
   }
 });
 
-// @desc   Update a holiday (Admin only)
+// @desc   Update a holiday (Admin or attendance-holidays permission)
 // @route  PUT /api/attendance/holiday/:id
 router.put('/holiday/:id', async (req, res) => {
   try {
     const userRole = req.user.role?.level;
-    const isAdmin = ['super_admin', 'org_admin', 'company_admin'].includes(userRole) || req.user.isSuperAdmin;
+    const isSuper = ['super_admin', 'org_admin', 'company_admin'].includes(userRole) || req.user.isSuperAdmin;
+    let hasHolidayPerm = isSuper;
+    if (!hasHolidayPerm && req.user.roleId) {
+      const perm = await Permission.findOne({
+        where: { roleId: req.user.roleId, module: 'attendance', screen: 'attendance-holidays' }
+      });
+      if (perm && (perm.canEdit || perm.canCreate || perm.canView)) hasHolidayPerm = true;
+    }
 
-    if (!isAdmin) {
-      return res.status(403).json({ success: false, message: 'Access denied: Admin permissions required' });
+    if (!hasHolidayPerm) {
+      return res.status(403).json({ success: false, message: 'Access denied: Permission to edit holidays required' });
     }
 
     const holiday = await Holiday.findByPk(req.params.id);
@@ -834,33 +1081,52 @@ router.put('/holiday/:id', async (req, res) => {
       return res.status(404).json({ success: false, message: 'Holiday not found' });
     }
 
-    if (!req.user.isSuperAdmin && holiday.organizationId !== req.user.organizationId) {
+    if (!req.user.isSuperAdmin && holiday.organizationId && holiday.organizationId !== req.user.organizationId) {
       return res.status(403).json({ success: false, message: 'Access denied: Outside your organization' });
     }
 
     const { name, date, type, description } = req.body;
+    let cleanDate = holiday.date;
+    if (date) {
+      cleanDate = String(date).split('T')[0].trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+        return res.status(400).json({ success: false, message: 'Invalid date format. Expected YYYY-MM-DD' });
+      }
+    }
+
+    const allowedTypes = ['public', 'restricted', 'company'];
+    const holidayType = type && allowedTypes.includes(type) ? type : holiday.type;
+
     await holiday.update({
-      name: name || holiday.name,
-      date: date || holiday.date,
-      type: type || holiday.type,
-      description: description !== undefined ? description : holiday.description
+      name: name ? String(name).trim() : holiday.name,
+      date: cleanDate,
+      type: holidayType,
+      description: description !== undefined ? (description ? String(description).trim() : null) : holiday.description
     });
 
     res.json({ success: true, message: 'Holiday updated successfully', holiday });
   } catch (error) {
+    console.error('Error updating holiday:', error);
     res.status(500).json({ success: false, message: 'Server error updating holiday', error: error.message });
   }
 });
 
-// @desc   Delete a holiday (Admin only)
+// @desc   Delete a holiday (Admin or attendance-holidays permission)
 // @route  DELETE /api/attendance/holiday/:id
 router.delete('/holiday/:id', async (req, res) => {
   try {
     const userRole = req.user.role?.level;
-    const isAdmin = ['super_admin', 'org_admin', 'company_admin'].includes(userRole) || req.user.isSuperAdmin;
+    const isSuper = ['super_admin', 'org_admin', 'company_admin'].includes(userRole) || req.user.isSuperAdmin;
+    let hasHolidayPerm = isSuper;
+    if (!hasHolidayPerm && req.user.roleId) {
+      const perm = await Permission.findOne({
+        where: { roleId: req.user.roleId, module: 'attendance', screen: 'attendance-holidays' }
+      });
+      if (perm && (perm.canDelete || perm.canEdit || perm.canView)) hasHolidayPerm = true;
+    }
 
-    if (!isAdmin) {
-      return res.status(403).json({ success: false, message: 'Access denied: Admin permissions required' });
+    if (!hasHolidayPerm) {
+      return res.status(403).json({ success: false, message: 'Access denied: Permission to delete holidays required' });
     }
 
     const holiday = await Holiday.findByPk(req.params.id);
@@ -868,13 +1134,14 @@ router.delete('/holiday/:id', async (req, res) => {
       return res.status(404).json({ success: false, message: 'Holiday not found' });
     }
 
-    if (!req.user.isSuperAdmin && holiday.organizationId !== req.user.organizationId) {
+    if (!req.user.isSuperAdmin && holiday.organizationId && holiday.organizationId !== req.user.organizationId) {
       return res.status(403).json({ success: false, message: 'Access denied: Outside your organization' });
     }
 
     await holiday.destroy();
     res.json({ success: true, message: 'Holiday deleted successfully' });
   } catch (error) {
+    console.error('Error deleting holiday:', error);
     res.status(500).json({ success: false, message: 'Server error deleting holiday', error: error.message });
   }
 });
@@ -912,8 +1179,8 @@ router.post('/regularize', async (req, res) => {
       userId: req.user.id,
       organizationId: req.user.organizationId,
       date,
-      checkIn: checkIn ? new Date(checkIn) : null,
-      checkOut: checkOut ? new Date(checkOut) : null,
+      checkIn: parseISTDateTime(date, checkIn),
+      checkOut: parseISTDateTime(date, checkOut),
       reason,
       status: 'pending'
     });
@@ -946,12 +1213,19 @@ router.get('/regularize/my-requests', async (req, res) => {
   }
 });
 
-// @desc   Get team regularization requests (for mapped manager / admins strictly in organization)
+// @desc   Get team regularization requests (for mapped manager / admins / attendance-correction-approvals permission)
 // @route  GET /api/attendance/regularize/team-requests
 router.get('/regularize/team-requests', async (req, res) => {
   try {
     const userRole = req.user.role?.level;
-    const isAdmin = ['super_admin', 'org_admin'].includes(userRole) || req.user.isSuperAdmin;
+    const isSuper = ['super_admin', 'org_admin'].includes(userRole) || req.user.isSuperAdmin;
+    let hasApprovalPerm = isSuper;
+    if (!hasApprovalPerm && req.user.roleId) {
+      const perm = await Permission.findOne({
+        where: { roleId: req.user.roleId, module: 'attendance', screen: 'attendance-correction-approvals', canView: true }
+      });
+      if (perm) hasApprovalPerm = true;
+    }
 
     const deptScope = await getDeptHeadScope(req.user);
     const isDeptHead = deptScope.isDeptHead;
@@ -961,7 +1235,7 @@ router.get('/regularize/team-requests', async (req, res) => {
       userWhere.organizationId = req.user.organizationId;
     }
 
-    if (!isAdmin) {
+    if (!isSuper && !hasApprovalPerm) {
       // Must be mapped manager (managerId === req.user.id) OR department head
       const orConditions = [{ managerId: req.user.id }];
       if (isDeptHead && deptScope.managedDeptIds.length > 0) {
@@ -1027,8 +1301,16 @@ router.put('/regularize/:id/status', async (req, res) => {
     const deptScope = await getDeptHeadScope(req.user);
     const isDeptHead = targetUser?.departmentId && deptScope.managedDeptIds.includes(targetUser.departmentId);
 
-    if (!isAdmin && !isMappedManager && !isDeptHead) {
-      return res.status(403).json({ success: false, message: 'Access denied: Only mapped manager or admin can approve this request' });
+    let hasApprovalPerm = isAdmin;
+    if (!hasApprovalPerm && req.user.roleId) {
+      const perm = await Permission.findOne({
+        where: { roleId: req.user.roleId, module: 'attendance', screen: 'attendance-correction-approvals', canEdit: true }
+      });
+      if (perm) hasApprovalPerm = true;
+    }
+
+    if (!isAdmin && !isMappedManager && !isDeptHead && !hasApprovalPerm) {
+      return res.status(403).json({ success: false, message: 'Access denied: Only mapped manager, admin, or authorized role can approve this request' });
     }
 
     await regularization.update({
@@ -1039,8 +1321,8 @@ router.put('/regularize/:id/status', async (req, res) => {
 
     // If approved, update or insert attendance record as 'present'
     if (status === 'approved') {
-      const parsedCheckIn = regularization.checkIn || new Date(`${regularization.date}T09:30:00`);
-      const parsedCheckOut = regularization.checkOut || new Date(`${regularization.date}T18:30:00`);
+      const parsedCheckIn = regularization.checkIn || parseISTDateTime(regularization.date, '09:30:00');
+      const parsedCheckOut = regularization.checkOut || parseISTDateTime(regularization.date, '18:30:00');
 
       const [record, created] = await Attendance.findOrCreate({
         where: {
@@ -1084,6 +1366,20 @@ router.put('/regularize/:id/status', async (req, res) => {
 // @route  GET /api/attendance/payroll-summary
 router.get('/payroll-summary', async (req, res) => {
   try {
+    const userRole = req.user.role?.level;
+    const isSuper = req.user.isSuperAdmin || ['super_admin', 'org_admin'].includes(userRole);
+    let hasPayrollPerm = isSuper;
+    if (!hasPayrollPerm && req.user.roleId) {
+      const perm = await Permission.findOne({
+        where: { roleId: req.user.roleId, module: 'attendance', screen: 'attendance-payroll', canView: true }
+      });
+      if (perm) hasPayrollPerm = true;
+    }
+
+    if (!hasPayrollPerm) {
+      return res.status(403).json({ success: false, message: 'Access denied: You do not have permission to view payroll summary' });
+    }
+
     const orgId = req.user.isSuperAdmin ? (req.query.organizationId || req.user.organizationId || null) : (req.user.organizationId || null);
 
     // Resolve month (format: YYYY-MM)
@@ -1102,7 +1398,7 @@ router.get('/payroll-summary', async (req, res) => {
 
     const users = await User.findAll({
       where: userWhere,
-      attributes: ['id', 'name', 'email', 'avatar', 'baseSalary', 'monthlyLeaveQuota', 'organizationId'],
+      attributes: ['id', 'name', 'email', 'avatar', 'baseSalary', 'monthlyLeaveQuota', 'organizationId', 'attendanceRequired'],
       include: [
         { model: Role, as: 'role', attributes: ['id', 'name'] },
         { model: Department, as: 'department', attributes: ['id', 'name'] },
@@ -1145,6 +1441,33 @@ router.get('/payroll-summary', async (req, res) => {
       const presentDays = empLogs.filter(l => l.status === 'present' || l.status === 'late').length;
       const absentDays = empLogs.filter(l => l.status === 'absent').length;
 
+      // ── CRITICAL LATE CALCULATION (> 09:45 AM cutoff, excluding Sundays) ──
+      // Rule: 09:30 - 09:45 is marked late but ZERO salary or leave penalty.
+      // Strictly after 09:45 AM: Every 5 days in a month = 1 leave quota cut.
+      // Since monthly quota is 1, 10 days late = 1 leave quota cut + 1 day salary cut directly.
+      let criticalLateDays = 0;
+      let normalLateDays = 0;
+      empLogs.forEach(l => {
+        if (!l.checkIn) return;
+        const logDate = new Date(l.date || l.checkIn);
+        if (logDate.getDay() === 0) return; // Skip Sundays (voluntary overtime / duty)
+        const checkInIST = new Date(l.checkIn).toLocaleTimeString('en-GB', {
+          timeZone: TIMEZONE,
+          hour12: false,
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit'
+        });
+        if (checkInIST > '09:45:59') {
+          criticalLateDays++;
+        } else if (checkInIST > '09:30:59') {
+          normalLateDays++;
+        }
+      });
+
+      // 5 days critical late = 1 penalty unit
+      const latePenaltyUnits = Math.floor(criticalLateDays / 5);
+
       // Count approved leave days
       let totalApprovedLeaveDays = 0;
       empLeaves.forEach(l => {
@@ -1158,14 +1481,25 @@ router.get('/payroll-summary', async (req, res) => {
         totalApprovedLeaveDays += dCount;
       });
 
-      // Quota logic: leaves up to quota are PAID, excess leaves are UNPAID / LOSS OF PAY (LOP)
-      const paidLeaveDays = Math.min(totalApprovedLeaveDays, monthlyQuota);
-      const excessLeaveDays = Math.max(0, totalApprovedLeaveDays - monthlyQuota);
+      // Total effective leave claim (actual taken leaves + penalty units from late check-ins)
+      const totalEffectiveLeaveClaim = totalApprovedLeaveDays + latePenaltyUnits;
 
-      // Total days to deduct = absent days + excess leave days
-      const totalDeductionDays = absentDays + excessLeaveDays;
-      const totalDeductionAmount = Math.round(totalDeductionDays * perDaySalary);
-      const netPayableSalary = Math.max(0, Math.round(baseSalary - totalDeductionAmount));
+      // Quota absorption logic:
+      // First, taken leaves consume free quota. If no leaves taken, late penalty absorbs quota.
+      const remainingQuotaBeforeLate = Math.max(0, monthlyQuota - totalApprovedLeaveDays);
+      const lateQuotaDeductionDays = Math.min(latePenaltyUnits, remainingQuotaBeforeLate);
+      const lateSalaryDeductionDays = latePenaltyUnits - lateQuotaDeductionDays;
+
+      const paidLeaveDays = Math.min(totalApprovedLeaveDays, monthlyQuota);
+      const remainingMonthlyQuota = Math.max(0, monthlyQuota - totalEffectiveLeaveClaim);
+      const leaveLOPDays = Math.max(0, totalApprovedLeaveDays - monthlyQuota);
+      const excessLeaveDays = leaveLOPDays + lateSalaryDeductionDays;
+
+      // Attendance requirement check: exempt users have 0 attendance deductions
+      const isAttReq = emp.attendanceRequired !== false;
+      const totalDeductionDays = isAttReq ? (absentDays + excessLeaveDays) : 0;
+      const totalDeductionAmount = isAttReq ? Math.round(totalDeductionDays * perDaySalary) : 0;
+      const netPayableSalary = isAttReq ? Math.max(0, Math.round(baseSalary - totalDeductionAmount)) : Math.round(baseSalary);
 
       return {
         id: emp.id,
@@ -1174,15 +1508,23 @@ router.get('/payroll-summary', async (req, res) => {
         role: emp.role?.name || 'User',
         department: emp.department?.name || 'General',
         manager: emp.manager?.name || 'None',
+        attendanceRequired: isAttReq,
         baseSalary,
         monthlyQuota,
+        remainingMonthlyQuota,
         perDaySalary: Math.round(perDaySalary),
         daysInMonth,
-        presentDays,
-        absentDays,
+        presentDays: isAttReq ? presentDays : daysInMonth,
+        absentDays: isAttReq ? absentDays : 0,
+        normalLateDays,
+        criticalLateDays,
+        latePenaltyUnits,
+        lateQuotaDeductionDays,
+        lateSalaryDeductionDays,
         approvedLeaveDays: totalApprovedLeaveDays,
         paidLeaveDays,
-        excessLeaveDays, // LOP
+        excessLeaveDays: isAttReq ? excessLeaveDays : 0, // Total LOP (Leave LOP + Late Penalty LOP)
+        leaveLOPDays: isAttReq ? leaveLOPDays : 0,
         totalDeductionDays,
         totalDeductionAmount,
         netPayableSalary
@@ -1205,6 +1547,21 @@ router.get('/payroll-summary', async (req, res) => {
     });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error calculating payroll summary', error: error.message });
+  }
+});
+
+// @desc   Manually trigger attendance check-in reminders (Admin or automated testing)
+// @route  POST /api/attendance/trigger-reminders
+router.post('/trigger-reminders', async (req, res) => {
+  try {
+    const { sendAttendanceReminders } = require('../utils/attendanceReminder');
+    const io = req.app.get('io');
+    const activeUsers = req.app.get('activeUsers');
+    const force = req.query.force === 'true' || req.body.force === true;
+    const result = await sendAttendanceReminders(io, activeUsers, force);
+    res.json({ success: true, result });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
   }
 });
 

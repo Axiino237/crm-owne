@@ -545,7 +545,7 @@ const TeamMonitorPage = () => {
               </div>
             ) : (
               <div className="table-wrapper">
-                <table className="table">
+                <table className="table table-sticky-actions">
                   <thead>
                     <tr>
                       <th>Team Member</th>
@@ -609,7 +609,7 @@ const TeamMonitorPage = () => {
                                 </span>
                                 {m.todayAttendance?.clockIn && (
                                   <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                                    In: {new Date(m.todayAttendance.clockIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                    In: {new Date(m.todayAttendance.clockIn).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true })}
                                   </div>
                                 )}
                               </div>

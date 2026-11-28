@@ -3,6 +3,7 @@ const router = express.Router();
 const { ChatServer, ChatMessage, Company, User, Role, Department } = require('../models');
 const { protect, adminOnly } = require('../middleware/auth');
 const { Op } = require('sequelize');
+const { sequelize } = require('../config/db');
 
 // Helper to broadcast new messages via Socket.io
 const emitChatMessage = (req, msg) => {
@@ -10,19 +11,62 @@ const emitChatMessage = (req, msg) => {
   const activeUsers = req.app.get('activeUsers');
   if (!io) return;
 
-  const event = { type: 'new_message', message: msg };
+  const senderName = msg.sender?.name || req.user?.name || 'Team Member';
+  const isEncrypted = typeof msg.message === 'string' && msg.message.startsWith('{"encryptedPayload"');
+  const preview = isEncrypted
+    ? '🔒 Encrypted message'
+    : (msg.message ? (msg.message.length > 50 ? msg.message.slice(0, 50) + '...' : msg.message) : 'Sent a message');
+
+  const event = {
+    type: 'new_message',
+    message: msg,
+    senderId: msg.senderId,
+    senderName: senderName,
+    receiverId: msg.receiverId,
+    chatServerId: msg.chatServerId,
+    companyId: msg.companyId,
+    channelId: msg.receiverId ? msg.senderId : (msg.chatServerId || msg.companyId),
+    channelName: msg.receiverId ? senderName : (msg.chatServerId ? 'Workspace' : 'Company Channel'),
+    preview: preview,
+    isEncrypted: isEncrypted
+  };
 
   if (msg.receiverId) {
-    // Direct Message: emit to sender and receiver socket connections
-    const recipients = [msg.senderId, msg.receiverId];
-    recipients.forEach(uid => {
-      const socketIds = activeUsers.get(uid);
-      if (socketIds) {
-        socketIds.forEach(sid => {
-          io.to(sid).emit('new_message', event);
-        });
-      }
-    });
+    // 1. Direct Message to targeted RECEIVER ONLY: this triggers the notification
+    const receiverEvent = { ...event, isSenderCopy: false };
+    io.to(`user_${msg.receiverId}`).emit('new_message', receiverEvent);
+    io.to(`user_${String(msg.receiverId)}`).emit('new_message', receiverEvent);
+
+    const receiverSockets = activeUsers?.get(msg.receiverId) || activeUsers?.get(String(msg.receiverId)) || activeUsers?.get(Number(msg.receiverId));
+    if (receiverSockets) {
+      receiverSockets.forEach(sid => io.to(sid).emit('new_message', receiverEvent));
+    }
+
+    // 1b. Deliver via Web Push (wakes up browser even when completely closed)
+    try {
+      const { sendPushToUser } = require('../utils/webPush');
+      sendPushToUser(msg.receiverId, {
+        title: `💬 ${senderName}`,
+        body: preview,
+        url: `/chat?userId=${msg.senderId}`,
+        tag: `chat-${msg.senderId}-${Date.now()}`,
+        data: {
+          type: 'chat',
+          userId: String(msg.senderId),
+          senderName: senderName
+        }
+      }).catch(pushErr => console.warn('[Chat WebPush error]:', pushErr.message));
+    } catch (e) {}
+
+    // 2. Sender copy: updates sender's other open chat tabs, but with isSenderCopy: true so NO notifications/alerts ever trigger
+    const senderCopyEvent = { ...event, isSenderCopy: true };
+    io.to(`user_${msg.senderId}`).emit('new_message', senderCopyEvent);
+    io.to(`user_${String(msg.senderId)}`).emit('new_message', senderCopyEvent);
+
+    const senderSockets = activeUsers?.get(msg.senderId) || activeUsers?.get(String(msg.senderId)) || activeUsers?.get(Number(msg.senderId));
+    if (senderSockets) {
+      senderSockets.forEach(sid => io.to(sid).emit('new_message', senderCopyEvent));
+    }
   } else if (msg.companyId) {
     // Company Channel: emit to company room
     io.to(`company_${msg.companyId}`).emit('new_message', event);
@@ -33,6 +77,66 @@ const emitChatMessage = (req, msg) => {
 };
 
 router.use(protect);
+
+// @desc   Get WhatsApp-style unread message counts for current user grouped by sender
+// @route  GET /api/chat/unread-counts
+router.get('/unread-counts', async (req, res) => {
+  try {
+    const unreadList = await ChatMessage.findAll({
+      where: {
+        receiverId: req.user.id,
+        isRead: false
+      },
+      attributes: [
+        'senderId',
+        [sequelize.fn('COUNT', sequelize.col('id')), 'count']
+      ],
+      group: ['senderId'],
+      raw: true
+    });
+
+    const counts = {};
+    if (Array.isArray(unreadList)) {
+      unreadList.forEach(item => {
+        const senderId = item.senderId;
+        const count = parseInt(item.count || 0, 10);
+        if (senderId && count > 0) {
+          counts[senderId] = count;
+        }
+      });
+    }
+
+    res.json({ success: true, counts });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error fetching unread counts', error: error.message });
+  }
+});
+
+// @desc   Mark messages from a specific sender as read
+// @route  POST /api/chat/mark-read
+router.post('/mark-read', async (req, res) => {
+  try {
+    const { senderId } = req.body;
+    if (!senderId) {
+      return res.status(400).json({ success: false, message: 'senderId is required' });
+    }
+
+    await ChatMessage.update(
+      { isRead: true },
+      {
+        where: {
+          receiverId: req.user.id,
+          senderId: senderId,
+          isRead: false
+        }
+      }
+    );
+
+    res.json({ success: true, message: 'Marked as read' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error marking read', error: error.message });
+  }
+});
 
 // Helper to get organizationId (strictly respecting user's assigned organization)
 const getOrgId = (req) => {
@@ -154,6 +258,57 @@ router.delete('/server/:id', adminOnly, async (req, res) => {
   }
 });
 
+// @desc   Get unread message counts per user (DM) for WhatsApp-style badges
+// @route  GET /api/chat/unread-counts
+router.get('/unread-counts', async (req, res) => {
+  try {
+    const unreadRows = await ChatMessage.findAll({
+      where: {
+        receiverId: req.user.id,
+        isRead: false
+      },
+      attributes: [
+        'senderId',
+        [ChatMessage.sequelize.fn('COUNT', ChatMessage.sequelize.col('id')), 'count']
+      ],
+      group: ['senderId'],
+      raw: true
+    });
+
+    const counts = {};
+    unreadRows.forEach(r => {
+      counts[r.senderId] = parseInt(r.count, 10) || 0;
+    });
+
+    res.json({ success: true, counts });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error fetching unread counts', error: error.message });
+  }
+});
+
+// @desc   Mark messages as read from a sender
+// @route  POST /api/chat/mark-read
+router.post('/mark-read', async (req, res) => {
+  try {
+    const { senderId } = req.body;
+    if (senderId) {
+      await ChatMessage.update(
+        { isRead: true },
+        {
+          where: {
+            receiverId: req.user.id,
+            senderId: senderId,
+            isRead: false
+          }
+        }
+      );
+    }
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Error marking messages as read', error: error.message });
+  }
+});
+
 // @desc   Get message history for a channel (server, company private, or one-on-one DM)
 // @route  GET /api/chat/messages
 router.get('/messages', async (req, res) => {
@@ -180,6 +335,18 @@ router.get('/messages', async (req, res) => {
         { chatServerId: null },
         { companyId: null }
       ];
+
+      // Auto-mark incoming messages from receiverId as read
+      await ChatMessage.update(
+        { isRead: true },
+        {
+          where: {
+            receiverId: req.user.id,
+            senderId: receiverId,
+            isRead: false
+          }
+        }
+      ).catch(() => {});
     } else if (chatServerId) {
       // User must have access to this server (must belong to a company assigned to this server, or be an admin)
       const server = await ChatServer.findByPk(chatServerId);
@@ -209,16 +376,12 @@ router.get('/messages', async (req, res) => {
 
     const messages = await ChatMessage.findAll({
       where: whereClause,
+      attributes: ['id', 'senderId', 'receiverId', 'message', 'isRead', 'chatServerId', 'companyId', 'organizationId', 'createdAt'],
       include: [
         { 
           model: User, 
           as: 'sender', 
-          attributes: ['id', 'name', 'email', 'avatar'],
-          include: [
-            { model: Company, as: 'company', attributes: ['id', 'name'] },
-            { model: Role, as: 'role', attributes: ['id', 'name'] },
-            { model: Department, as: 'department', attributes: ['id', 'name'] }
-          ]
+          attributes: ['id', 'name', 'avatar']
         }
       ],
       order: [['createdAt', 'ASC']],
@@ -362,6 +525,53 @@ router.get('/members', async (req, res) => {
     res.json({ success: true, members });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error fetching members', error: error.message });
+  }
+});
+
+// @desc   Get single member details for direct chat opening (Accessible to all authenticated users)
+// @route  GET /api/chat/member/:id
+router.get('/member/:id', async (req, res) => {
+  try {
+    const targetUserId = req.params.id;
+    const orgId = getOrgId(req);
+    if (!orgId) {
+      return res.status(400).json({ success: false, message: 'User does not belong to an organization' });
+    }
+
+    const user = await User.findOne({
+      where: { id: targetUserId, organizationId: orgId },
+      attributes: ['id', 'name', 'email', 'avatar', 'publicKey', 'lastActiveAt'],
+      include: [
+        { model: Company, as: 'company', attributes: ['id', 'name'] },
+        { model: Role, as: 'role', attributes: ['id', 'name'] },
+        { model: Department, as: 'department', attributes: ['id', 'name'] }
+      ]
+    });
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'Member not found' });
+    }
+
+    const activeUsers = req.app.get('activeUsers');
+    const cutoff = new Date(Date.now() - 180000);
+    const isOnline = (activeUsers && activeUsers.has(user.id)) || (user.lastActiveAt && new Date(user.lastActiveAt) > cutoff);
+
+    res.json({
+      success: true,
+      member: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        avatar: user.avatar,
+        companyName: user.company?.name || 'Unassigned',
+        roleName: user.role?.name || 'User',
+        deptName: user.department?.name || 'Unassigned',
+        isOnline: !!isOnline,
+        publicKey: user.publicKey
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error fetching member profile', error: error.message });
   }
 });
 

@@ -8,6 +8,39 @@ export const AuthProvider = ({ children }) => {
   const [permissions, setPermissions] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  const userCompanyIds = Array.isArray(user?.companyIds) && user.companyIds.length > 0
+    ? user.companyIds
+    : (user?.companyId ? [user.companyId] : []);
+
+  const companySwitchPerm = permissions.find(p => p.module === 'leads' && p.screen === 'leads-company-switch');
+  const hasCompanySwitchPerm = companySwitchPerm ? !!companySwitchPerm.canView : !!user?.isSuperAdmin;
+
+  const canSwitchCompany = Boolean(
+    hasCompanySwitchPerm && (
+      user?.isSuperAdmin ||
+      user?.companyAccess === 'both' ||
+      userCompanyIds.length > 1
+    )
+  );
+
+  const [rawSelectedCompanyId, setRawSelectedCompanyId] = useState(() => {
+    return localStorage.getItem('crm_selected_company_id') || 'all';
+  });
+
+  const selectedCompanyId = canSwitchCompany
+    ? (user?.isSuperAdmin || rawSelectedCompanyId === 'all' || userCompanyIds.includes(rawSelectedCompanyId)
+        ? (rawSelectedCompanyId || 'all')
+        : (userCompanyIds.length > 1 ? 'all' : (userCompanyIds[0] || 'all')))
+    : (userCompanyIds.length > 1 ? 'all' : (userCompanyIds[0] || user?.companyId || ''));
+
+  const setSelectedCompanyId = useCallback((compId) => {
+    if (canSwitchCompany) {
+      setRawSelectedCompanyId(compId);
+      localStorage.setItem('crm_selected_company_id', compId);
+      window.dispatchEvent(new CustomEvent('crm_company_changed', { detail: { companyId: compId } }));
+    }
+  }, [canSwitchCompany]);
+
   const fetchPermissions = useCallback(async () => {
     try {
       const res = await api.get('/uam/my-permissions');
@@ -70,6 +103,12 @@ export const AuthProvider = ({ children }) => {
         }
       }
       setLoading(false);
+      // Auto-subscribe browser to background Web Push ONLY if user is confirmed logged in
+      if (token) {
+        import('../utils/webPushManager').then(({ subscribeToWebPush }) => {
+          subscribeToWebPush().catch(() => {});
+        }).catch(() => {});
+      }
     };
     initializeAuth();
   }, [fetchPermissions]);
@@ -89,6 +128,12 @@ export const AuthProvider = ({ children }) => {
     } catch {
       setPermissions([]);
     }
+
+    // Register background web push for this device
+    import('../utils/webPushManager').then(({ subscribeToWebPush }) => {
+      subscribeToWebPush().catch(() => {});
+    }).catch(() => {});
+
     return { ...res.data, permissions: loadedPerms };
   };
 
@@ -188,7 +233,8 @@ export const AuthProvider = ({ children }) => {
   return (
     <AuthContext.Provider value={{
       user, permissions, loading, login, logout,
-      hasPermission, getFirstAuthorizedPath, fetchPermissions, updateUser, refreshAuth
+      hasPermission, getFirstAuthorizedPath, fetchPermissions, updateUser, refreshAuth,
+      selectedCompanyId, setSelectedCompanyId, canSwitchCompany
     }}>
       {children}
     </AuthContext.Provider>

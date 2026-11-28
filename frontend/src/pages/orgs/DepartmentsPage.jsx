@@ -7,7 +7,9 @@ import {
 } from 'react-icons/ri';
 import toast from 'react-hot-toast';
 import AppLayout from '../../components/AppLayout';
+import PaginationBar from '../../components/PaginationBar';
 import api from '../../api/axios';
+import { useAuth } from '../../context/AuthContext';
 import DeleteDependencyModal from '../../components/DeleteDependencyModal';
 
 /* ── Department Hierarchy Modal ── */
@@ -449,6 +451,7 @@ const DeptModal = ({ dept, onClose, onSaved }) => {
 
 /* ── Main Departments Page ── */
 const DepartmentsPage = () => {
+  const { selectedCompanyId } = useAuth();
   const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -457,19 +460,20 @@ const DepartmentsPage = () => {
   const [showModal, setShowModal] = useState(false);
   const [editDept, setEditDept] = useState(null);
   const [deleteDept, setDeleteDept] = useState(null);
-  const LIMIT = 10;
+  const [limit, setLimit] = useState(10);
 
   const fetchDepts = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get(`/departments?page=${page}&limit=${LIMIT}&search=${search}`);
+      const compParam = (selectedCompanyId && selectedCompanyId !== 'all') ? `&companyId=${selectedCompanyId}` : '';
+      const res = await api.get(`/departments?page=${page}&limit=${limit}&search=${search}${compParam}`);
       setDepartments(res.data.departments || []);
       setTotal(res.data.total || 0);
     } catch {
       toast.error('Failed to load departments');
     }
     setLoading(false);
-  }, [page, search]);
+  }, [page, limit, search, selectedCompanyId]);
 
   useEffect(() => { fetchDepts(); }, [fetchDepts]);
 
@@ -477,7 +481,7 @@ const DepartmentsPage = () => {
     setDeleteDept(dept);
   };
 
-  const totalPages = Math.ceil(total / LIMIT);
+  const totalPages = Math.ceil(total / limit);
 
   return (
     <AppLayout title="Departments">
@@ -524,7 +528,7 @@ const DepartmentsPage = () => {
           </div>
         ) : (
           <div className="table-wrapper">
-            <table className="table">
+            <table className="table table-sticky-actions">
               <thead>
                 <tr>
                   <th>Department</th>
@@ -633,15 +637,15 @@ const DepartmentsPage = () => {
           </div>
         )}
 
-        {totalPages > 1 && (
-          <div className="pagination">
-            <button className="page-btn" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}>‹</button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
-              <button key={p} className={`page-btn ${p === page ? 'active' : ''}`} onClick={() => setPage(p)}>{p}</button>
-            ))}
-            <button className="page-btn" onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}>›</button>
-          </div>
-        )}
+        <PaginationBar
+          page={page}
+          setPage={setPage}
+          total={total}
+          limit={limit}
+          setLimit={setLimit}
+          label="departments"
+          pageSizeOptions={[10, 25, 50, 100]}
+        />
       </div>
 
       {showModal && (

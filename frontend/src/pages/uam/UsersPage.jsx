@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { RiAddLine, RiPencilLine, RiDeleteBinLine, RiSearchLine, RiRefreshLine, RiUserLine } from 'react-icons/ri';
 import toast from 'react-hot-toast';
 import AppLayout from '../../components/AppLayout';
+import PaginationBar from '../../components/PaginationBar';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../api/axios';
 import ConfirmModal from '../../components/ConfirmModal';
@@ -9,7 +10,7 @@ import ConfirmModal from '../../components/ConfirmModal';
 
 
 /* ---- User Form Modal ---- */
-const UserModal = ({ user, onClose, onSaved }) => {
+const UserModal = ({ user, defaultCompanyId, onClose, onSaved }) => {
   const { refreshAuth } = useAuth();
   const [form, setForm] = useState({
     name: user?.name || '',
@@ -18,9 +19,14 @@ const UserModal = ({ user, onClose, onSaved }) => {
     phone: user?.phone || '',
     roleId: user?.role?.id || '',
     organizationId: user?.organization?.id || '',
-    companyId: user?.company?.id || '',
+    companyIds: Array.isArray(user?.companyIds) && user.companyIds.length > 0
+      ? user.companyIds
+      : (user?.company?.id ? [user.company.id] : (user?.companyId ? [user.companyId] : (defaultCompanyId && defaultCompanyId !== 'all' ? [defaultCompanyId] : []))),
+    companyId: user?.company?.id || (defaultCompanyId && defaultCompanyId !== 'all' ? defaultCompanyId : ''),
+    companyAccess: user?.companyAccess || 'single',
     departmentId: user?.department?.id || '',
     isActive: user?.isActive ?? true,
+    attendanceRequired: user?.attendanceRequired ?? true,
     paidLeaves: user?.paidLeaves ?? 12,
     casualLeaves: user?.casualLeaves ?? 10,
     sickLeaves: user?.sickLeaves ?? 8,
@@ -40,9 +46,11 @@ const UserModal = ({ user, onClose, onSaved }) => {
     Promise.all([
       api.get('/roles/all'),
       api.get('/organizations/all'),
-    ]).then(([r, o]) => {
+      api.get('/companies/all')
+    ]).then(([r, o, c]) => {
       setRoles(r.data.roles || []);
       setOrgs(o.data.organizations || []);
+      setCompanies(c.data.companies || []);
     }).catch(() => {});
   }, []);
 
@@ -57,9 +65,8 @@ const UserModal = ({ user, onClose, onSaved }) => {
   useEffect(() => {
     if (form.organizationId) {
       api.get(`/companies/all?organizationId=${form.organizationId}`)
-        .then(r => setCompanies(r.data.companies || []));
-    } else {
-      setCompanies([]);
+        .then(r => setCompanies(r.data.companies || []))
+        .catch(() => {});
     }
   }, [form.organizationId]);
 
@@ -135,21 +142,153 @@ const UserModal = ({ user, onClose, onSaved }) => {
               </div>
             </div>
 
-            <div className="grid-2">
-              <div className="form-group">
-                <label className="form-label">Organization</label>
-                <select className="form-control" value={form.organizationId} onChange={e => setForm(p => ({ ...p, organizationId: e.target.value, companyId: '', departmentId: '' }))} id="user-org">
-                  <option value="">None</option>
-                  {orgs.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
-                </select>
+            <div className="form-group">
+              <label className="form-label">Organization</label>
+              <select className="form-control" value={form.organizationId} onChange={e => setForm(p => ({ ...p, organizationId: e.target.value, departmentId: '' }))} id="user-org">
+                <option value="">None</option>
+                {orgs.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+              </select>
+            </div>
+
+            {/* Assigned Companies Multi-Selector */}
+            <div className="form-group" style={{
+              background: 'var(--bg-secondary)',
+              border: '1.5px solid var(--border)',
+              borderRadius: 10,
+              padding: '14px 16px',
+              marginBottom: 16
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <label className="form-label" style={{ fontWeight: 800, marginBottom: 0, display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.85rem' }}>
+                  🏢 Assigned Companies * ({form.companyIds?.length || 0} selected)
+                </label>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allIds = companies.map(c => c.id);
+                      const firstComp = companies[0];
+                      setForm(p => ({
+                        ...p,
+                        companyIds: allIds,
+                        companyId: allIds[0] || '',
+                        organizationId: firstComp?.organizationId || p.organizationId,
+                        companyAccess: allIds.length > 1 ? 'both' : (allIds.length === 1 ? 'single' : 'none')
+                      }));
+                    }}
+                    style={{
+                      background: 'rgba(99, 102, 241, 0.12)',
+                      border: '1px solid rgba(99, 102, 241, 0.3)',
+                      color: 'var(--accent)',
+                      borderRadius: 6,
+                      padding: '3px 9px',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForm(p => ({
+                        ...p,
+                        companyIds: [],
+                        companyId: '',
+                        departmentId: '',
+                        companyAccess: 'single'
+                      }));
+                    }}
+                    style={{
+                      background: 'rgba(239, 68, 68, 0.1)',
+                      border: '1px solid rgba(239, 68, 68, 0.25)',
+                      color: '#ef4444',
+                      borderRadius: 6,
+                      padding: '3px 9px',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Clear
+                  </button>
+                </div>
               </div>
-              <div className="form-group">
-                <label className="form-label">Company</label>
-                <select className="form-control" value={form.companyId} onChange={e => setForm(p => ({ ...p, companyId: e.target.value, departmentId: '' }))} id="user-company" disabled={!form.organizationId}>
-                  <option value="">None</option>
-                  {companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
+
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginBottom: 12 }}>
+                Assign 1, 2, or multiple companies to this user. At the top of all pages, only these assigned companies will appear in their company filter dropdown.
               </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10 }}>
+                {companies.map(c => {
+                  const isSelected = form.companyIds?.includes(c.id);
+                  const isAxiino = c.name.toLowerCase().includes('axiino');
+                  return (
+                    <div
+                      key={c.id}
+                      onClick={() => {
+                        const current = form.companyIds || [];
+                        let next;
+                        if (current.includes(c.id)) {
+                          next = current.filter(id => id !== c.id);
+                        } else {
+                          next = [...current, c.id];
+                        }
+                        setForm(p => ({
+                          ...p,
+                          companyIds: next,
+                          companyId: next[0] || '',
+                          organizationId: c.organizationId || p.organizationId,
+                          departmentId: next.includes(p.companyId) ? p.departmentId : '',
+                          companyAccess: next.length > 1 ? 'both' : (next.length === 1 ? 'single' : 'none')
+                        }));
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 10,
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        cursor: 'pointer',
+                        border: isSelected ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                        background: isSelected ? 'rgba(99, 102, 241, 0.12)' : 'var(--bg-card)',
+                        transition: 'all 0.15s ease'
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => {}}
+                        style={{ width: 16, height: 16, accentColor: 'var(--accent)', cursor: 'pointer' }}
+                      />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{
+                          fontWeight: isSelected ? 800 : 600,
+                          fontSize: '0.82rem',
+                          color: isSelected ? 'var(--accent)' : 'var(--text-primary)',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis'
+                        }}>
+                          {isAxiino ? '🚀 ' : '🏭 '} {c.name}
+                        </div>
+                        {c.code && (
+                          <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                            Code: {c.code}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {(!form.companyIds || form.companyIds.length === 0) && (
+                <div style={{ marginTop: 10, fontSize: '0.72rem', color: '#f87171', fontWeight: 600 }}>
+                  ⚠️ Warning: No company selected. This user will not see any leads or company data.
+                </div>
+              )}
             </div>
 
             <div className="grid-2">
@@ -169,6 +308,33 @@ const UserModal = ({ user, onClose, onSaved }) => {
                   </select>
                 </div>
               )}
+            </div>
+
+            <div className="grid-2">
+              <div className="form-group">
+                <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Attendance Requirement</span>
+                  <span style={{ fontSize: '0.72rem', color: form.attendanceRequired ? '#34d399' : '#fbbf24', fontWeight: 700 }}>
+                    {form.attendanceRequired ? '● Mandatory' : '● Exempt'}
+                  </span>
+                </label>
+                <select
+                  className="form-control"
+                  value={form.attendanceRequired ? 'true' : 'false'}
+                  onChange={e => setForm(p => ({ ...p, attendanceRequired: e.target.value === 'true' }))}
+                  id="user-attendance-policy"
+                >
+                  <option value="true">🟢 Attendance Required (Must check-in daily, alerts & stats enabled)</option>
+                  <option value="false">⚪ Not Attendance Required (Exempt: no check-in, no alerts, excluded from stats)</option>
+                </select>
+              </div>
+              <div className="form-group" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+                <small style={{ color: 'var(--text-muted)', fontSize: '0.73rem', lineHeight: 1.4, marginTop: 18 }}>
+                  {form.attendanceRequired 
+                    ? 'User must punch attendance in IST shift hours. Receives reminder alerts.' 
+                    : 'User will not be asked to mark attendance, receives no alerts, and is excluded from dashboard metrics.'}
+                </small>
+              </div>
             </div>
 
             {/* Leave Allocation / Annual Quota Section */}
@@ -298,6 +464,8 @@ const UserModal = ({ user, onClose, onSaved }) => {
 const UsersPage = () => {
   const { hasPermission } = useAuth();
   const [users, setUsers] = useState([]);
+  const [companies, setCompanies] = useState([]);
+  const [selectedCompanyId, setSelectedCompanyId] = useState('all');
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -306,21 +474,31 @@ const UsersPage = () => {
   const [editUser, setEditUser] = useState(null);
   const [deleteUser, setDeleteUser] = useState(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
-  const LIMIT = 10;
+  const [limit, setLimit] = useState(10);
 
   const canCreate = hasPermission('uam', 'users-list', 'canCreate');
   const canEdit = hasPermission('uam', 'users-list', 'canEdit');
   const canDelete = hasPermission('uam', 'users-list', 'canDelete');
 
+  useEffect(() => {
+    api.get('/companies/all')
+      .then(res => setCompanies(res.data.companies || []))
+      .catch(() => {});
+  }, []);
+
   const fetchUsers = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get(`/uam/users?page=${page}&limit=${LIMIT}&search=${search}`);
+      let url = `/uam/users?page=${page}&limit=${limit}&search=${encodeURIComponent(search)}`;
+      if (selectedCompanyId && selectedCompanyId !== 'all') {
+        url += `&companyId=${selectedCompanyId}`;
+      }
+      const res = await api.get(url);
       setUsers(res.data.users);
       setTotal(res.data.total);
     } catch { toast.error('Failed to load users'); }
     setLoading(false);
-  }, [page, search]);
+  }, [page, limit, search, selectedCompanyId]);
 
   useEffect(() => { fetchUsers(); }, [fetchUsers]);
 
@@ -343,7 +521,17 @@ const UsersPage = () => {
     }
   };
 
-  const totalPages = Math.ceil(total / LIMIT);
+  const handleToggleAttendanceReq = async (targetUser, required) => {
+    try {
+      await api.patch(`/uam/users/${targetUser.id}/attendance-requirement`, { attendanceRequired: required });
+      setUsers(prev => prev.map(item => item.id === targetUser.id ? { ...item, attendanceRequired: required } : item));
+      toast.success(`${targetUser.name}: Attendance set to ${required ? 'Required' : 'Not Required'}`);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update attendance requirement');
+    }
+  };
+
+  const totalPages = Math.ceil(total / limit);
 
   return (
     <AppLayout title="User Management">
@@ -360,19 +548,63 @@ const UsersPage = () => {
       </div>
 
       <div className="card">
+        {/* Company Switcher Tabs */}
+        <div style={{
+          padding: '12px 18px',
+          borderBottom: '1px solid var(--border)',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          flexWrap: 'wrap',
+          background: 'rgba(255, 255, 255, 0.02)'
+        }}>
+          <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
+            🏢 Company:
+          </span>
+          <button
+            type="button"
+            className={`btn btn-sm ${selectedCompanyId === 'all' ? 'btn-primary' : 'btn-outline'}`}
+            onClick={() => { setSelectedCompanyId('all'); setPage(1); }}
+            style={{ borderRadius: 20, padding: '4px 14px', fontSize: '0.78rem', fontWeight: 700 }}
+          >
+            All Companies
+          </button>
+          {companies.map(c => {
+            const isSelected = selectedCompanyId === c.id;
+            const isAxiino = c.name?.toLowerCase().includes('axiino');
+            return (
+              <button
+                key={c.id}
+                type="button"
+                className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-outline'}`}
+                onClick={() => { setSelectedCompanyId(c.id); setPage(1); }}
+                style={{
+                  borderRadius: 20,
+                  padding: '4px 14px',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  borderColor: isSelected ? undefined : (isAxiino ? 'rgba(16, 185, 129, 0.3)' : 'rgba(99, 102, 241, 0.3)'),
+                  color: isSelected ? undefined : (isAxiino ? '#10b981' : '#818cf8'),
+                  background: isSelected ? undefined : 'var(--bg-secondary)'
+                }}
+              >
+                {isAxiino ? '🚀 ' : '🏭 '} {c.name}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="card-header">
           <div className="search-bar" style={{ minWidth: 200, maxWidth: 360, flex: '1 1 auto' }}>
-            <div className="input-wrapper" style={{ width: '100%' }}>
-              <RiSearchLine className="input-icon" />
-              <input
-                className="form-control"
-                placeholder="Search users..."
-                value={search}
-                onChange={e => { setSearch(e.target.value); setPage(1); }}
-                style={{ width: '100%' }}
-                id="user-search"
-              />
-            </div>
+            <RiSearchLine className="search-icon" />
+            <input
+              type="text"
+              className="search-input"
+              placeholder="Search users..."
+              value={search}
+              onChange={e => { setSearch(e.target.value); setPage(1); }}
+              id="user-search"
+            />
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginLeft: 'auto' }}>
             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Total: {total}</span>
@@ -399,11 +631,13 @@ const UsersPage = () => {
                 <tr>
                   <th style={{ minWidth: 190 }}>User</th>
                   <th style={{ minWidth: 105 }}>Role</th>
+                  <th style={{ minWidth: 135 }}>Company</th>
                   <th style={{ minWidth: 110 }}>Organization</th>
                   <th style={{ minWidth: 105 }}>Department</th>
                   <th style={{ minWidth: 135 }}>Reporting Manager</th>
                   <th style={{ minWidth: 125 }}>Salary & Policy</th>
                   <th style={{ minWidth: 165 }}>Leave Quota</th>
+                  <th style={{ minWidth: 155 }}>Attendance</th>
                   <th style={{ minWidth: 95 }}>Status</th>
                   {(canEdit || canDelete) && <th style={{ minWidth: 90, textAlign: 'center' }}>Actions</th>}
                 </tr>
@@ -433,6 +667,65 @@ const UsersPage = () => {
                       <span className="badge badge-accent">
                         {u.role?.name || '—'}
                       </span>
+                    </td>
+                    <td>
+                      {u.isSuperAdmin ? (
+                        <span className="badge" style={{
+                          background: 'rgba(234, 179, 8, 0.15)',
+                          color: '#fbbf24',
+                          border: '1px solid rgba(234, 179, 8, 0.35)',
+                          fontWeight: 700,
+                          fontSize: '0.76rem',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          ⭐ Super Admin (All)
+                        </span>
+                      ) : (Array.isArray(u.companyIds) && u.companyIds.length > 1) ? (
+                        <span className="badge" style={{
+                          background: 'rgba(147, 51, 234, 0.15)',
+                          color: '#c084fc',
+                          border: '1px solid rgba(147, 51, 234, 0.35)',
+                          fontWeight: 700,
+                          fontSize: '0.76rem',
+                          whiteSpace: 'nowrap',
+                          cursor: 'help'
+                        }} title={u.companyIds.map(id => companies.find(c => c.id === id)?.name || id).join(', ')}>
+                          🌐 {u.companyIds.length} Companies
+                        </span>
+                      ) : u.companyAccess === 'both' ? (
+                        <span className="badge" style={{
+                          background: 'rgba(147, 51, 234, 0.15)',
+                          color: '#c084fc',
+                          border: '1px solid rgba(147, 51, 234, 0.35)',
+                          fontWeight: 700,
+                          fontSize: '0.76rem',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          🌐 Both Companies
+                        </span>
+                      ) : u.company?.name ? (
+                        <span className="badge" style={{
+                          background: u.company.name.toLowerCase().includes('axiino') ? 'rgba(16, 185, 129, 0.12)' : 'rgba(99, 102, 241, 0.12)',
+                          color: u.company.name.toLowerCase().includes('axiino') ? '#10b981' : '#818cf8',
+                          border: `1px solid ${u.company.name.toLowerCase().includes('axiino') ? 'rgba(16, 185, 129, 0.3)' : 'rgba(99, 102, 241, 0.3)'}`,
+                          fontWeight: 700,
+                          fontSize: '0.76rem',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          {u.company.name.toLowerCase().includes('axiino') ? '🚀 ' : '🏭 '} {u.company.name}
+                        </span>
+                      ) : (
+                        <span className="badge" style={{
+                          background: 'rgba(239, 68, 68, 0.12)',
+                          color: '#f87171',
+                          border: '1px solid rgba(239, 68, 68, 0.3)',
+                          fontWeight: 700,
+                          fontSize: '0.74rem',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          ⚠️ No Company (0 Access)
+                        </span>
+                      )}
                     </td>
                     <td style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>{u.organization?.name || '—'}</td>
                     <td style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
@@ -495,6 +788,36 @@ const UsersPage = () => {
                       </div>
                     </td>
                     <td>
+                      {u.isSuperAdmin ? (
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>— Exempt</span>
+                      ) : (
+                        <select
+                          className="form-control"
+                          value={u.attendanceRequired !== false ? 'required' : 'not_required'}
+                          onChange={(e) => handleToggleAttendanceReq(u, e.target.value === 'required')}
+                          disabled={!canEdit}
+                          style={{
+                            fontSize: '0.74rem',
+                            padding: '3px 8px',
+                            height: 28,
+                            borderRadius: 6,
+                            fontWeight: 700,
+                            background: u.attendanceRequired !== false ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)',
+                            color: u.attendanceRequired !== false ? '#34d399' : '#fbbf24',
+                            border: `1px solid ${u.attendanceRequired !== false ? 'rgba(16, 185, 129, 0.35)' : 'rgba(245, 158, 11, 0.35)'}`,
+                            cursor: canEdit ? 'pointer' : 'default',
+                            width: '100%',
+                            minWidth: 140
+                          }}
+                          title="Click select button to change attendance requirement"
+                          id={`user-att-req-${u.id}`}
+                        >
+                          <option value="required" style={{ background: '#0b1120', color: '#34d399' }}>🟢 Required</option>
+                          <option value="not_required" style={{ background: '#0b1120', color: '#fbbf24' }}>⚪ Not Required</option>
+                        </select>
+                      )}
+                    </td>
+                    <td>
                       <span className={`badge ${u.isActive ? 'badge-success' : 'badge-danger'}`}>
                         {u.isActive ? '● Active' : '● Inactive'}
                       </span>
@@ -522,20 +845,21 @@ const UsersPage = () => {
           </div>
         )}
 
-        {totalPages > 1 && (
-          <div className="pagination">
-            <button className="page-btn" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}>‹</button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
-              <button key={p} className={`page-btn ${p === page ? 'active' : ''}`} onClick={() => setPage(p)}>{p}</button>
-            ))}
-            <button className="page-btn" onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}>›</button>
-          </div>
-        )}
+        <PaginationBar
+          page={page}
+          setPage={setPage}
+          total={total}
+          limit={limit}
+          setLimit={setLimit}
+          label="users"
+          pageSizeOptions={[10, 25, 50, 100]}
+        />
       </div>
 
       {showModal && (
         <UserModal
           user={editUser}
+          defaultCompanyId={selectedCompanyId}
           onClose={() => { setShowModal(false); setEditUser(null); }}
           onSaved={() => { setShowModal(false); setEditUser(null); fetchUsers(); }}
         />

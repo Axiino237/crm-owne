@@ -1,11 +1,12 @@
 import { useState, useRef } from 'react';
 import toast from 'react-hot-toast';
 import { 
-  RiUserLine, RiMailLine, RiBuildingLine, RiShieldLine, RiLockPasswordLine, RiUploadCloud2Line, RiDeleteBin6Line, RiSave2Line 
+  RiUserLine, RiMailLine, RiBuildingLine, RiShieldLine, RiLockPasswordLine, RiUploadCloud2Line, RiDeleteBin6Line, RiSave2Line, RiNotification3Line, RiCheckLine 
 } from 'react-icons/ri';
 import AppLayout from '../components/AppLayout';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/axios';
+import { subscribeToWebPush, sendTestWebPush } from '../utils/webPushManager';
 
 const ProfilePage = () => {
   const { user, updateUser } = useAuth();
@@ -20,6 +21,42 @@ const ProfilePage = () => {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+
+  // Push Notification State
+  const [testingPush, setTestingPush] = useState(false);
+  const [subscribingPush, setSubscribingPush] = useState(false);
+  const [pushStatus, setPushStatus] = useState(
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
+
+  const handleEnablePush = async () => {
+    setSubscribingPush(true);
+    try {
+      const res = await subscribeToWebPush({ forceRenew: true });
+      if (res.success) {
+        setPushStatus('granted');
+        toast.success('Background notifications enabled for this device!');
+      } else {
+        toast.error(res.message || (res.reason === 'permission_denied' ? 'Notification permission was denied. Please allow it in browser settings.' : 'Could not enable push: ' + (res.error || res.reason)), { duration: 6000 });
+      }
+    } catch (err) {
+      toast.error('Push error: ' + err.message);
+    } finally {
+      setSubscribingPush(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    setTestingPush(true);
+    try {
+      const res = await sendTestWebPush();
+      toast.success(res.message || 'Test background notification sent!');
+    } catch (err) {
+      toast.error(err.message || 'Failed to send test push');
+    } finally {
+      setTestingPush(false);
+    }
+  };
 
   // Initial initials for fallback avatar
   const initials = user?.name?.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) || 'SA';
@@ -385,6 +422,79 @@ const ProfilePage = () => {
                       />
                     </div>
                   </div>
+                </div>
+              </div>
+
+              {/* Background Push Notifications Card */}
+              <div style={{
+                background: 'var(--card-bg, #0f172a)',
+                border: '1px solid var(--border)',
+                borderRadius: 12,
+                padding: 24
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: 12, marginBottom: 16 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <RiNotification3Line style={{ color: '#6366f1', fontSize: '1.2rem' }} />
+                    <h3 style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--text-primary)', margin: 0 }}>
+                      Background Notifications (Chrome, Safari, Android & iOS PWA)
+                    </h3>
+                  </div>
+                  <span style={{
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    padding: '3px 8px',
+                    borderRadius: 6,
+                    background: pushStatus === 'granted' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+                    color: pushStatus === 'granted' ? '#10b981' : '#f87171',
+                    border: pushStatus === 'granted' ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(239, 68, 68, 0.3)'
+                  }}>
+                    {pushStatus === 'granted' ? '● Active on this device' : '● Inactive / Blocked'}
+                  </span>
+                </div>
+
+                <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.5, margin: '0 0 16px 0' }}>
+                  Enables system alerts for attendance check-in reminders, incoming chat messages, and assigned leads <strong>even when your browser window is completely closed</strong>.
+                </p>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    onClick={handleEnablePush}
+                    disabled={subscribingPush}
+                    className="btn btn-secondary"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: '0.82rem',
+                      padding: '8px 16px',
+                      borderRadius: 8,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <RiCheckLine /> {subscribingPush ? 'Subscribing...' : 'Enable / Re-subscribe Device'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleTestPush}
+                    disabled={testingPush}
+                    className="btn btn-primary"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: '0.82rem',
+                      padding: '8px 16px',
+                      borderRadius: 8,
+                      background: 'linear-gradient(135deg, #6366f1, #4f46e5)',
+                      color: '#fff',
+                      border: 'none',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <RiNotification3Line /> {testingPush ? 'Sending Test...' : 'Send Test Background Notification'}
+                  </button>
                 </div>
               </div>
             </div>

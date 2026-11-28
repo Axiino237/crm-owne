@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { Op } = require('sequelize');
-const { Company, Organization } = require('../models');
+const { Company, Organization, Permission, LeadStatus } = require('../models');
 const { protect, adminOnly } = require('../middleware/auth');
 const { checkPermission } = require('../middleware/permission');
 
@@ -15,21 +15,52 @@ router.get('/', checkPermission('companies', 'companies-list', 'canView'), async
     const where = {};
     if (search) where.name = { [Op.iLike]: `%${search}%` };
     if (organizationId) where.organizationId = organizationId;
-    
+
     // Scope for non-super-admin
     if (!req.user.isSuperAdmin && req.user.organizationId) {
       where.organizationId = req.user.organizationId;
     }
 
+    if (!req.user.isSuperAdmin) {
+      const allowedIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+        ? req.user.companyIds
+        : (req.user.companyId ? [req.user.companyId] : []);
+      
+      if (allowedIds.length > 0) {
+        where.id = { [Op.in]: allowedIds };
+      } else {
+        // User not mapped to any company -> return 0 companies
+        return res.json({
+          success: true,
+          total: 0,
+          page: 1,
+          limit: 10,
+          totalPages: 1,
+          companies: []
+        });
+      }
+    }
+
+    const parsedLimit = Math.max(1, Math.min(100, parseInt(limit, 10) || 10));
+    const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+
     const { count, rows } = await Company.findAndCountAll({
       where,
+      distinct: true,
       include: [{ model: Organization, as: 'organization', attributes: ['id', 'name', 'code'] }],
       order: [['createdAt', 'DESC']],
-      limit: Number(limit),
-      offset: (Number(page) - 1) * Number(limit)
+      limit: parsedLimit,
+      offset: (parsedPage - 1) * parsedLimit
     });
 
-    res.json({ success: true, total: count, companies: rows });
+    res.json({
+      success: true,
+      total: count,
+      page: parsedPage,
+      limit: parsedLimit,
+      totalPages: Math.ceil(count / parsedLimit) || 1,
+      companies: rows
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }
@@ -44,14 +75,236 @@ router.get('/all', async (req, res) => {
     if (organizationId) where.organizationId = organizationId;
     if (!req.user.isSuperAdmin && req.user.organizationId) where.organizationId = req.user.organizationId;
 
+    const isDirectorOrSuper = req.user.isSuperAdmin ||
+      req.user.role?.level === 'super_admin' ||
+      req.user.role?.level === 'org_admin' ||
+      (req.user.role?.name && req.user.role.name.toLowerCase().includes('director'));
+
+    if (!isDirectorOrSuper) {
+      const allowedIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+        ? req.user.companyIds
+        : (req.user.companyId ? [req.user.companyId] : []);
+
+      if (allowedIds.length > 0) {
+        where.id = { [Op.in]: allowedIds };
+      } else {
+        // User not mapped to any company -> return empty list
+        return res.json({ success: true, companies: [] });
+      }
+    }
+
     const companies = await Company.findAll({
       where,
-      attributes: ['id', 'name', 'code', 'organizationId'],
-      order: [['name', 'ASC']]
+      attributes: ['id', 'name', 'code', 'organizationId', 'leadFields', 'leadStatuses'],
+      include: [{
+        model: LeadStatus,
+        as: 'statuses',
+        where: { isActive: true },
+        required: false,
+        attributes: ['id', 'key', 'label', 'dot', 'cls', 'sortOrder', 'createdById']
+      }],
+      order: [['name', 'ASC'], [{ model: LeadStatus, as: 'statuses' }, 'sortOrder', 'ASC']]
     });
-    res.json({ success: true, companies });
+    const formatted = companies.map(c => {
+      const json = c.toJSON();
+      if (Array.isArray(json.statuses) && json.statuses.length > 0) {
+        json.leadStatuses = json.statuses;
+      }
+      return json;
+    });
+    res.json({ success: true, companies: formatted });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
+  }
+});
+
+// @desc    Get lead statuses configuration for a company (from crm_lead_statuses master table)
+// @route   GET /api/companies/:id/lead-statuses
+router.get('/:id/lead-statuses', async (req, res) => {
+  try {
+    const company = await Company.findByPk(req.params.id, {
+      attributes: ['id', 'name', 'code', 'organizationId']
+    });
+    if (!company) return res.status(404).json({ success: false, message: 'Company not found' });
+    const statuses = await LeadStatus.findAll({
+      where: { companyId: company.id, isActive: true },
+      order: [['sortOrder', 'ASC'], ['createdAt', 'ASC']],
+      attributes: ['id', 'key', 'label', 'dot', 'cls', 'sortOrder', 'createdById']
+    });
+    res.json({
+      success: true,
+      companyId: company.id,
+      companyName: company.name,
+      leadStatuses: statuses
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+  }
+});
+
+// @desc    Update lead statuses configuration for a company (syncs crm_lead_statuses master table)
+// @route   PUT /api/companies/:id/lead-statuses
+router.put('/:id/lead-statuses', async (req, res) => {
+  try {
+    const isSuperOrAdmin = req.user.isSuperAdmin ||
+      ['super_admin', 'org_admin', 'company_admin', 'admin'].includes(req.user.role?.level) ||
+      (req.user.role?.name && (req.user.role.name.toLowerCase().includes('director') || req.user.role.name.toLowerCase().includes('admin')));
+
+    const { Permission } = require('../models');
+    let hasLeadEditPerm = false;
+    if (req.user.roleId) {
+      const p = await Permission.findOne({
+        where: { roleId: req.user.roleId, module: 'leads', screen: ['leads-list', 'lead-edit', 'lead-fields'] }
+      });
+      if (p && (p.canEdit || p.canCreate)) hasLeadEditPerm = true;
+    }
+
+    if (!isSuperOrAdmin && !hasLeadEditPerm) {
+      return res.status(403).json({ success: false, message: 'Access denied: You do not have permission to manage lead statuses' });
+    }
+
+    const company = await Company.findByPk(req.params.id);
+    if (!company) return res.status(404).json({ success: false, message: 'Company not found' });
+
+    const { leadStatuses } = req.body;
+    if (!Array.isArray(leadStatuses)) {
+      return res.status(400).json({ success: false, message: 'leadStatuses must be an array' });
+    }
+
+    const cleaned = [];
+    const seen = new Set();
+    for (let i = 0; i < leadStatuses.length; i++) {
+      const item = leadStatuses[i];
+      if (!item || typeof item !== 'object') continue;
+      const label = String(item.label || '').trim();
+      if (!label) continue;
+      const rawKey = String(item.key || label)
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+      if (!rawKey || seen.has(rawKey)) continue;
+      seen.add(rawKey);
+      cleaned.push({
+        key: rawKey,
+        label,
+        dot: item.dot || '#38bdf8',
+        cls: item.cls || 'badge-info',
+        sortOrder: cleaned.length
+      });
+    }
+
+    if (cleaned.length === 0) {
+      return res.status(400).json({ success: false, message: 'At least one status is required' });
+    }
+
+    // Sync into crm_lead_statuses master table strictly for this companyId
+    await LeadStatus.destroy({ where: { companyId: company.id } });
+    const createdRows = await LeadStatus.bulkCreate(
+      cleaned.map(s => ({
+        companyId: company.id,
+        organizationId: company.organizationId,
+        key: s.key,
+        label: s.label,
+        dot: s.dot,
+        cls: s.cls,
+        sortOrder: s.sortOrder,
+        isActive: true,
+        createdById: req.user.id
+      }))
+    );
+
+    company.leadStatuses = cleaned;
+    await company.save();
+
+    res.json({
+      success: true,
+      message: `Updated lead statuses for ${company.name}`,
+      leadStatuses: createdRows
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+  }
+});
+
+// @desc    Get lead form fields configuration for a company
+// @route   GET /api/companies/:id/lead-fields
+router.get('/:id/lead-fields', async (req, res) => {
+  try {
+    const company = await Company.findByPk(req.params.id, {
+      attributes: ['id', 'name', 'code', 'organizationId', 'leadFields']
+    });
+    if (!company) return res.status(404).json({ success: false, message: 'Company not found' });
+    res.json({
+      success: true,
+      companyId: company.id,
+      companyName: company.name,
+      leadFields: company.leadFields || []
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+  }
+});
+
+// @desc    Update lead form fields configuration (JSON) for a company
+// @route   PUT /api/companies/:id/lead-fields
+router.put('/:id/lead-fields', async (req, res) => {
+  try {
+    const isSuperOrAdmin = req.user.isSuperAdmin ||
+      req.user.role?.level === 'super_admin' ||
+      req.user.role?.level === 'org_admin' ||
+      (req.user.role?.name && req.user.role.name.toLowerCase().includes('director'));
+
+    const { Permission } = require('../models');
+    let hasLeadFieldsPerm = false;
+    if (req.user.roleId) {
+      const p = await Permission.findOne({
+        where: { roleId: req.user.roleId, module: 'leads', screen: 'lead-fields' }
+      });
+      if (p && (p.canEdit || p.canCreate || p.canView)) hasLeadFieldsPerm = true;
+    }
+
+    if (!isSuperOrAdmin && !hasLeadFieldsPerm) {
+      return res.status(403).json({ success: false, message: 'Access denied: You do not have permission to configure lead fields' });
+    }
+
+    const company = await Company.findByPk(req.params.id);
+    if (!company) return res.status(404).json({ success: false, message: 'Company not found' });
+
+    let { leadFields } = req.body;
+    if (typeof leadFields === 'string') {
+      try {
+        leadFields = JSON.parse(leadFields);
+      } catch (e) {
+        return res.status(400).json({ success: false, message: 'Invalid JSON format for leadFields: ' + e.message });
+      }
+    }
+
+    if (!Array.isArray(leadFields)) {
+      return res.status(400).json({ success: false, message: 'leadFields must be a JSON array of field definition objects' });
+    }
+
+    // Validate each field object
+    for (let i = 0; i < leadFields.length; i++) {
+      const f = leadFields[i];
+      if (!f || typeof f !== 'object') {
+        return res.status(400).json({ success: false, message: `Field at index ${i} is invalid` });
+      }
+      if (!f.key || typeof f.key !== 'string') {
+        return res.status(400).json({ success: false, message: `Field at index ${i} is missing a valid "key" identifier` });
+      }
+      if (!f.label) f.label = f.key;
+      if (!f.type) f.type = 'text';
+    }
+
+    await company.update({ leadFields });
+    res.json({
+      success: true,
+      message: `Lead fields configured successfully for ${company.name}`,
+      leadFields
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error saving lead fields', error: error.message });
   }
 });
 
@@ -79,8 +332,8 @@ router.post('/', adminOnly, checkPermission('companies', 'companies-list', 'canC
     }
 
     const company = await Company.create({
-      name, 
-      code: code ? code.toUpperCase() : undefined, 
+      name,
+      code: code ? code.toUpperCase() : undefined,
       organizationId,
       description, address, phone, email, website,
       createdById: req.user.id
@@ -190,8 +443,8 @@ router.delete('/:id', adminOnly, checkPermission('companies', 'companies-list', 
     if (departments.length > 0) {
       await t.rollback();
       const deptNames = departments.map(d => d.name).join(', ');
-      return res.status(400).json({ 
-        success: false, 
+      return res.status(400).json({
+        success: false,
         message: `Cannot delete: ${departments.length} department(s) mapped to this company (${deptNames}). You must delete or reassign them first.`,
         mappedType: 'departments',
         mappedItems: departments
@@ -202,8 +455,8 @@ router.delete('/:id', adminOnly, checkPermission('companies', 'companies-list', 
     if (users.length > 0) {
       await t.rollback();
       const userNames = users.map(u => u.name).join(', ');
-      return res.status(400).json({ 
-        success: false, 
+      return res.status(400).json({
+        success: false,
         message: `Cannot delete: ${users.length} user(s) mapped to this company (${userNames}). You must delete or reassign them first.`,
         mappedType: 'users',
         mappedItems: users

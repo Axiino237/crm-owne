@@ -30,6 +30,14 @@ const Company = sequelize.define('Company', {
     type: DataTypes.BOOLEAN,
     defaultValue: true
   },
+  leadFields: {
+    type: DataTypes.JSONB,
+    defaultValue: null
+  },
+  leadStatuses: {
+    type: DataTypes.JSONB,
+    defaultValue: null
+  },
   chatServerId: {
     type: DataTypes.UUID,
     allowNull: true

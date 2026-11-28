@@ -28,7 +28,7 @@ const MONTHS = [
 ];
 
 const PerformancePage = () => {
-  const { user } = useAuth();
+  const { user, selectedCompanyId } = useAuth();
   
   const [departments, setDepartments] = useState([]);
   const [members, setMembers] = useState([]);
@@ -65,6 +65,7 @@ const PerformancePage = () => {
       if (year) params.set('year', year);
       if (month) params.set('month', month);
       if (day) params.set('day', day);
+      if (selectedCompanyId && selectedCompanyId !== 'all') params.set('companyId', selectedCompanyId);
 
       const res = await api.get(`/performance?${params}`);
       if (res.data.success) {
@@ -90,7 +91,7 @@ const PerformancePage = () => {
       toast.error('Failed to load performance metrics');
     }
     setLoading(false);
-  }, [selectedDept, perfScope, year, month, day]);
+  }, [selectedDept, perfScope, year, month, day, selectedCompanyId]);
 
   useEffect(() => {
     fetchPerformance();

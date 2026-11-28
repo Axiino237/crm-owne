@@ -57,6 +57,7 @@ const connectDB = async () => {
       await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'closed-sales-paid'");
       await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'closed-sales-balance'");
       await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'closed-sales-vendor-payout'");
+      await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'closed-sales-tax-calc'");
       await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'pending-designs-widget'");
       await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'completed-designs-widget'");
       await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'change-designs-widget'");
@@ -83,6 +84,7 @@ const connectDB = async () => {
       await sequelize.query("ALTER TABLE crm_users ADD COLUMN IF NOT EXISTS \"baseSalary\" NUMERIC(12, 2) DEFAULT 0");
       await sequelize.query("ALTER TABLE crm_users ADD COLUMN IF NOT EXISTS \"monthlyLeaveQuota\" INTEGER DEFAULT 1");
       await sequelize.query("ALTER TABLE crm_users ADD COLUMN IF NOT EXISTS \"managerId\" UUID");
+      await sequelize.query("ALTER TABLE crm_users ADD COLUMN IF NOT EXISTS \"attendanceRequired\" BOOLEAN DEFAULT true");
       await sequelize.query("ALTER TABLE crm_leave_requests ADD COLUMN IF NOT EXISTS \"isLossOfPay\" BOOLEAN DEFAULT FALSE");
       await sequelize.query("ALTER TABLE crm_departments ADD COLUMN IF NOT EXISTS \"hierarchyLayers\" JSONB DEFAULT '[]'::jsonb");
       await sequelize.query("ALTER TABLE crm_departments ADD COLUMN IF NOT EXISTS \"headId\" UUID");
@@ -96,8 +98,25 @@ const connectDB = async () => {
       await sequelize.query("ALTER TYPE enum_crm_leads_status ADD VALUE IF NOT EXISTS 'design_sent'");
       await sequelize.query("ALTER TYPE enum_crm_leads_status ADD VALUE IF NOT EXISTS 'quote_sent'");
       await sequelize.query("ALTER TYPE enum_crm_leads_status ADD VALUE IF NOT EXISTS 'sales_closed'");
+      await sequelize.query("ALTER TYPE enum_crm_leads_status ADD VALUE IF NOT EXISTS 'shell_scheme'");
+      await sequelize.query("ALTER TYPE enum_crm_leads_status ADD VALUE IF NOT EXISTS 'shell scheme'");
       await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'staff-summary'");
       await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'dashboard-all'");
+      await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'dashboard-user-filter'");
+      await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'top-performers-widget'");
+      await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'upcoming-expos-widget'");
+      await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'quote-sent-count-card'");
+      await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'quote-sent-count-card-team'");
+      await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'quote-sent-value-card'");
+      await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'quote-sent-value-card-team'");
+      await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'leads-all'");
+      await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'attendance-my-corrections'");
+      await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'attendance-correction-approvals'");
+      await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'attendance-payroll'");
+      await sequelize.query("ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS 'attendance-holidays'");
+      await sequelize.query('ALTER TABLE crm_leads ADD COLUMN IF NOT EXISTS "expoDate" DATE');
+      await sequelize.query('ALTER TABLE crm_leads ADD COLUMN IF NOT EXISTS "productionDate" DATE');
+      await sequelize.query('ALTER TABLE crm_leads ADD COLUMN IF NOT EXISTS "expoId" UUID');
     } catch (err) {
       // Silently ignore if types do not exist yet (will be created by sync)
     }

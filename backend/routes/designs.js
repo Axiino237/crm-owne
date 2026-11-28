@@ -46,12 +46,92 @@ const uploadModel = multer({
   storage: modelStorage,
   limits: { fileSize: 2 * 1024 * 1024 * 1024 }, // 2GB per file
   fileFilter: (_req, file, cb) => {
-    const allowed = /\.(jpe?g|png|gif|webp|pdf|zip|rar|7z|cdr|mp4|glb|gltf|obj|fbx|stl|dwg)$/i;
-    const okExt = allowed.test(path.extname(file.originalname).toLowerCase());
-    if (okExt) cb(null, true);
-    else cb(new Error('File type not allowed. Supported formats: zip, cdr, png, jpg/jpeg, mp4, pdf, glb/gltf, obj, fbx, stl, dwg'));
+    const allowed = /\.(jpe?g|png|gif|webp|pdf|zip|rar|7z|cdr|mp4|glb|gltf|obj|fbx|stl|dwg|ai|psd|blend|skp|3ds|max|dxf|eps|svg|tiff?|raw|mov|avi|mkv|webm|step|stp|iges|igs|c4d)$/i;
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (!ext || allowed.test(ext)) {
+      cb(null, true);
+    } else {
+      cb(new Error(`File type "${ext}" not supported. Allowed formats: 3D models (GLB, GLTF, OBJ, FBX, STL, DWG, DXF, SKP, BLEND, 3DS, MAX), Design files (AI, PSD, CDR, EPS, SVG, PDF), Archives (ZIP, RAR, 7Z), Images, & Videos.`));
+    }
   }
 });
+
+// Helper to notify Sales department, submitter, and lead assignee when a design is completed
+async function notifySalesOfCompletedDesign(io, activeUsers, order, designerUser) {
+  if (!io) return;
+  try {
+    const { Department, User, Lead } = require('../models');
+    const { Op } = require('sequelize');
+
+    const targetUserIds = new Set();
+
+    // 1. Person who submitted the design order
+    if (order.submittedBy) {
+      targetUserIds.add(String(order.submittedBy));
+    }
+
+    // 2. Salesperson assigned to the associated lead
+    if (order.leadId) {
+      const lead = await Lead.findByPk(order.leadId, { attributes: ['id', 'assignedTo', 'companyName'] });
+      if (lead && lead.assignedTo) {
+        targetUserIds.add(String(lead.assignedTo));
+      }
+    }
+
+    // 3. Find all users in Sales, Telecalling, or Marketing departments for this organization
+    const orgId = order.organizationId;
+    const salesDepts = await Department.findAll({
+      where: {
+        ...(orgId ? { organizationId: orgId } : {}),
+        [Op.or]: [
+          { name: { [Op.iLike]: '%sale%' } },
+          { code: { [Op.iLike]: '%sale%' } },
+          { name: { [Op.iLike]: '%tele%' } },
+          { code: { [Op.iLike]: '%tele%' } },
+          { name: { [Op.iLike]: '%marketing%' } }
+        ]
+      },
+      attributes: ['id']
+    });
+
+    const deptIds = salesDepts.map(d => d.id);
+    if (deptIds.length > 0) {
+      const salesUsers = await User.findAll({
+        where: {
+          departmentId: { [Op.in]: deptIds },
+          isActive: true
+        },
+        attributes: ['id']
+      });
+      salesUsers.forEach(u => targetUserIds.add(String(u.id)));
+    }
+
+    // Never notify the designer themselves if they happened to match
+    if (designerUser?.id) {
+      targetUserIds.delete(String(designerUser.id));
+    }
+
+    const payload = {
+      orderId: order.id,
+      companyName: order.companyName,
+      designerName: designerUser?.name || 'Designer',
+      completedAt: order.completedAt || new Date().toISOString(),
+      message: `Designer ${designerUser?.name || ''} has completed the 3D model for "${order.companyName}"!`
+    };
+
+    targetUserIds.forEach(uid => {
+      io.to(`user_${uid}`).emit('design_completed', payload);
+
+      const socketIds = activeUsers?.get(uid) || activeUsers?.get(Number(uid)) || activeUsers?.get(String(uid));
+      if (socketIds) {
+        socketIds.forEach(sid => io.to(sid).emit('design_completed', payload));
+      }
+    });
+    console.log(`🎨 [Design Completed] Notified ${targetUserIds.size} sales/team member(s) for "${order.companyName}"`);
+  } catch (err) {
+    console.error('Error notifying sales of completed design:', err);
+  }
+}
 
 // Scoping helper: build where clause based on role & department
 async function buildScopeWhere(user) {
@@ -169,14 +249,23 @@ router.put('/:id/assign', checkPermission('design', 'design-list', 'canEdit'), u
     // Emit real-time project assignment notification to the assigned designer
     if (designerId) {
       const io = req.app.get('io');
+      const activeUsers = req.app.get('activeUsers');
       if (io) {
-        io.to(`user_${designerId}`).emit('project_assigned', {
+        const payload = {
           orderId: order.id,
           companyName: order.companyName,
+          projectName: order.companyName,
           assignedBy: req.user.name,
           deadline: endTime || null,
           message: `You have been assigned a new design project: "${order.companyName}"`
-        });
+        };
+        io.to(`user_${designerId}`).emit('project_assigned', payload);
+        io.to(`user_${String(designerId)}`).emit('project_assigned', payload);
+
+        const socketIds = activeUsers?.get(designerId) || activeUsers?.get(Number(designerId)) || activeUsers?.get(String(designerId));
+        if (socketIds) {
+          socketIds.forEach(sid => io.to(sid).emit('project_assigned', payload));
+        }
       }
     }
 
@@ -496,6 +585,12 @@ router.put('/:id/status', async (req, res, next) => {
       await Lead.update({ designStatus: mappedStatus }, { where: { id: order.leadId } });
     }
 
+    if (req.body.status === 'completed') {
+      const io = req.app.get('io');
+      const activeUsers = req.app.get('activeUsers');
+      await notifySalesOfCompletedDesign(io, activeUsers, order, req.user);
+    }
+
     const { logAction } = require('../utils/auditLogger');
     await logAction(req, 'UPDATE', 'design', order.id, order.companyName, `Updated design order status to "${req.body.status}" for "${order.companyName}"`);
 
@@ -506,8 +601,18 @@ router.put('/:id/status', async (req, res, next) => {
 });
 
 // @route  POST /api/designs/:id/complete-model
-// Upload completed design files (supports multiple files: zip, cdr, png, jpg, mp4, pdf, glb/gltf)
-router.post('/:id/complete-model', uploadModel.any(), async (req, res) => {
+// Upload completed design files (supports 3D models: glb, gltf, obj, fbx, stl, dwg, skp, blend; design: ai, psd, cdr, pdf; archives & media)
+router.post('/:id/complete-model', (req, res, next) => {
+  uploadModel.any()(req, res, (err) => {
+    if (err) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({ success: false, message: 'File is too large. Maximum allowed size is 2GB per file.' });
+      }
+      return res.status(400).json({ success: false, message: err.message || 'File upload failed. Please verify file format.' });
+    }
+    next();
+  });
+}, async (req, res) => {
   try {
     const files = req.files || (req.file ? [req.file] : []);
     const order = await DesignOrder.findByPk(req.params.id);
@@ -518,7 +623,7 @@ router.post('/:id/complete-model', uploadModel.any(), async (req, res) => {
     if (files.length === 0 && existingFiles.length === 0 && !order.completedModelUrl) {
       return res.status(400).json({
         success: false,
-        message: 'A design file is required (supported: zip, cdr, png, jpg/jpeg, mp4, pdf, glb/gltf). Please select at least one file.'
+        message: 'A design file is required. Please select or drop at least one design/model file.'
       });
     }
 
@@ -547,15 +652,28 @@ router.post('/:id/complete-model', uploadModel.any(), async (req, res) => {
       await Lead.update({ designStatus: 'completed' }, { where: { id: order.leadId } });
     }
 
-    const { logAction } = require('../utils/auditLogger');
-    await logAction(
-      req,
-      'UPDATE',
-      'design',
-      order.id,
-      order.companyName,
-      `Marked design as completed with ${newUploadedFiles.length} file(s) for "${order.companyName}"`
-    );
+    // Real-time socket notification to Sales department & submitter
+    try {
+      const io = req.app.get('io');
+      const activeUsers = req.app.get('activeUsers');
+      await notifySalesOfCompletedDesign(io, activeUsers, order, req.user);
+    } catch (notifyErr) {
+      console.error('Failed to notify sales of completed design:', notifyErr.message);
+    }
+
+    try {
+      const { logAction } = require('../utils/auditLogger');
+      await logAction(
+        req,
+        'UPDATE',
+        'design',
+        order.id,
+        order.companyName,
+        `Marked design as completed with ${newUploadedFiles.length} file(s) for "${order.companyName}"`
+      );
+    } catch (auditErr) {
+      console.error('Failed to log audit action:', auditErr.message);
+    }
 
     const updatedOrder = await DesignOrder.findByPk(order.id, {
       include: [

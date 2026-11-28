@@ -1,4 +1,4 @@
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 /**
@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
  */
 const ProtectedRoute = ({ children, module, screen, action = 'canView', superAdminOnly = false }) => {
   const { user, loading, hasPermission, getFirstAuthorizedPath } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -21,7 +22,13 @@ const ProtectedRoute = ({ children, module, screen, action = 'canView', superAdm
     );
   }
 
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) {
+    const currentPath = location.pathname + location.search;
+    const redirectParam = currentPath && currentPath !== '/' && currentPath !== '/login'
+      ? `?redirect=${encodeURIComponent(currentPath)}`
+      : '';
+    return <Navigate to={`/login${redirectParam}`} replace />;
+  }
 
   if (superAdminOnly && !user.isSuperAdmin && user.role?.level !== 'super_admin') {
     const fallback = getFirstAuthorizedPath();

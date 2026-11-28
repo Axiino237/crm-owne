@@ -397,7 +397,7 @@ const StaffSummaryPage = () => {
         ) : (
           <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
             <div className="table-wrapper">
-              <table className="table">
+              <table className="table table-sticky-actions">
                 <thead>
                   <tr>
                     <th>Staff Member</th>

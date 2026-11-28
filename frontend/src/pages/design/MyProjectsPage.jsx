@@ -239,7 +239,6 @@ const CompleteModelModal = ({ order, onClose, onCompleted }) => {
       if (files[0]) formData.append('model', files[0]);
 
       const res = await api.post(`/designs/${order.id}/complete-model`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
         onUploadProgress: (evt) => {
           if (evt.total) {
             setUploadProgress(Math.round((evt.loaded * 100) / evt.total));
@@ -708,7 +707,7 @@ const MyProjectsPage = () => {
           </div>
         ) : (
           <div className="table-wrapper">
-            <table className="table">
+            <table className="table table-sticky-actions">
               <thead>
                 <tr>
                   <th>Company</th>

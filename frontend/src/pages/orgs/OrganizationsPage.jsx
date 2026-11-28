@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { RiAddLine, RiPencilLine, RiDeleteBinLine, RiBuildingLine, RiSearchLine } from 'react-icons/ri';
 import toast from 'react-hot-toast';
 import AppLayout from '../../components/AppLayout';
+import PaginationBar from '../../components/PaginationBar';
 import api from '../../api/axios';
 import DeleteDependencyModal from '../../components/DeleteDependencyModal';
 
@@ -97,17 +98,17 @@ const OrganizationsPage = () => {
   const [showModal, setShowModal] = useState(false);
   const [editOrg, setEditOrg] = useState(null);
   const [deleteOrg, setDeleteOrg] = useState(null);
-  const LIMIT = 10;
+  const [limit, setLimit] = useState(10);
 
   const fetchOrgs = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get(`/organizations?page=${page}&limit=${LIMIT}&search=${search}`);
+      const res = await api.get(`/organizations?page=${page}&limit=${limit}&search=${search}`);
       setOrgs(res.data.organizations);
       setTotal(res.data.total);
     } catch { toast.error('Failed to load organizations'); }
     setLoading(false);
-  }, [page, search]);
+  }, [page, limit, search]);
 
   useEffect(() => { fetchOrgs(); }, [fetchOrgs]);
 
@@ -115,7 +116,7 @@ const OrganizationsPage = () => {
     setDeleteOrg(org);
   };
 
-  const totalPages = Math.ceil(total / LIMIT);
+  const totalPages = Math.ceil(total / limit);
 
   return (
     <AppLayout title="Organizations">
@@ -147,7 +148,7 @@ const OrganizationsPage = () => {
           </div>
         ) : (
           <div className="table-wrapper">
-            <table className="table">
+            <table className="table table-sticky-actions">
               <thead>
                 <tr>
                   <th>Organization</th>
@@ -192,15 +193,15 @@ const OrganizationsPage = () => {
           </div>
         )}
 
-        {totalPages > 1 && (
-          <div className="pagination">
-            <button className="page-btn" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}>‹</button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
-              <button key={p} className={`page-btn ${p === page ? 'active' : ''}`} onClick={() => setPage(p)}>{p}</button>
-            ))}
-            <button className="page-btn" onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}>›</button>
-          </div>
-        )}
+        <PaginationBar
+          page={page}
+          setPage={setPage}
+          total={total}
+          limit={limit}
+          setLimit={setLimit}
+          label="organizations"
+          pageSizeOptions={[10, 25, 50, 100]}
+        />
       </div>
 
       {showModal && (

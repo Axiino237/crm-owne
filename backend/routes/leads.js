@@ -1,9 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const { Op } = require('sequelize');
+const { sequelize } = require('../config/db');
 const multer = require('multer');
 const XLSX = require('xlsx');
-const { Lead, User, Organization, Permission } = require('../models');
+const { Lead, User, Organization, Company, Permission, Role, Expo } = require('../models');
 const { protect } = require('../middleware/auth');
 const { checkPermission } = require('../middleware/permission');
 
@@ -19,6 +20,131 @@ router.get('/csv-template', (req, res) => {
 });
 
 router.use(protect);
+
+// @desc   Get eligible assignees for leads filter & assignment
+// @route  GET /api/leads/assignees
+router.get('/assignees', checkPermission('leads', 'leads-list', 'canView'), async (req, res) => {
+  try {
+    const isSuper = req.user.isSuperAdmin || req.user.role?.level === 'super_admin' || req.user.role?.level === 'admin';
+    const { getDeptHeadScope } = require('../utils/departmentScope');
+    const scopeInfo = await getDeptHeadScope(req.user);
+    const { isOrgAdmin, isCompanyAdmin, isDeptHead, teamUserIds } = scopeInfo;
+
+    let hasLeadsAll = isSuper || isOrgAdmin;
+    if (!hasLeadsAll && req.user.roleId) {
+      const permAll = await Permission.findOne({
+        where: { roleId: req.user.roleId, module: 'leads', screen: 'leads-all', canView: true }
+      });
+      if (permAll) hasLeadsAll = true;
+    }
+
+    const where = { isActive: true };
+    if (!isSuper && !hasLeadsAll) {
+      if (isOrgAdmin && req.user.organizationId) {
+        where.organizationId = req.user.organizationId;
+      } else if (isCompanyAdmin && req.user.companyId) {
+        where.companyId = req.user.companyId;
+      } else if (isDeptHead && teamUserIds.length > 0) {
+        where.id = { [Op.in]: [...teamUserIds, req.user.id] };
+      } else if (req.user.organizationId) {
+        where.organizationId = req.user.organizationId;
+      }
+    } else if (req.user.organizationId && !isSuper) {
+      where.organizationId = req.user.organizationId;
+    }
+
+    const users = await User.findAll({
+      where,
+      attributes: ['id', 'name', 'email'],
+      include: [
+        { model: Role, as: 'role', attributes: ['id', 'name', 'code'] }
+      ],
+      order: [['name', 'ASC']]
+    });
+
+    const { sequelize } = require('../config/db');
+    const assignedRows = await Lead.findAll({
+      attributes: [[sequelize.fn('DISTINCT', sequelize.col('assignedTo')), 'assignedTo']],
+      where: {
+        assignedTo: { [Op.ne]: null },
+        ...(req.user.organizationId && !isSuper ? { organizationId: req.user.organizationId } : {})
+      },
+      raw: true
+    }).catch(() => []);
+
+    const existingIds = new Set(users.map(u => u.id));
+    const missingIds = assignedRows
+      .map(r => r.assignedTo)
+      .filter(id => id && !existingIds.has(id));
+
+    if (missingIds.length > 0) {
+      const extraUsers = await User.findAll({
+        where: { id: { [Op.in]: missingIds } },
+        attributes: ['id', 'name', 'email'],
+        include: [{ model: Role, as: 'role', attributes: ['id', 'name', 'code'] }]
+      });
+      users.push(...extraUsers);
+    }
+
+    users.sort((a, b) => (a.name || a.email || '').localeCompare(b.name || b.email || ''));
+
+    res.json({ success: true, assignees: users });
+  } catch (err) {
+    res.status(500).json({ success: false, message: 'Server error', error: err.message });
+  }
+});
+
+// @desc   Get leads scheduled for follow-up today for current user
+// @route  GET /api/leads/followups-today
+router.get('/followups-today', async (req, res) => {
+  try {
+    const TIMEZONE = process.env.TIMEZONE || 'Asia/Kolkata';
+    const todayStr = new Intl.DateTimeFormat('en-CA', {
+      timeZone: TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+
+    const isSuper = req.user.isSuperAdmin || req.user.role?.level === 'super_admin' || req.user.role?.level === 'admin';
+    let hasLeadsAll = isSuper;
+    if (!hasLeadsAll && req.user.roleId) {
+      const permAll = await Permission.findOne({
+        where: { roleId: req.user.roleId, module: 'leads', screen: 'leads-all', canView: true }
+      });
+      if (permAll) hasLeadsAll = true;
+    }
+
+    const where = {
+      nextFollowUp: todayStr,
+      status: { [Op.notIn]: ['sales_closed', 'converted', 'lost'] }
+    };
+
+    if (!hasLeadsAll) {
+      where.assignedTo = req.user.id;
+    } else if (req.user.organizationId) {
+      where.organizationId = req.user.organizationId;
+    }
+
+    const followups = await Lead.findAll({
+      where,
+      attributes: ['id', 'name', 'companyName', 'phone', 'email', 'status', 'nextFollowUp', 'lastContactedDate'],
+      include: [
+        { model: User, as: 'assignee', attributes: ['id', 'name'] }
+      ],
+      order: [['companyName', 'ASC']]
+    });
+
+    res.json({
+      success: true,
+      date: todayStr,
+      count: followups.length,
+      followups
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: 'Server error', error: err.message });
+  }
+});
 
 // Multer — memory storage for CSV / Excel parsing
 const upload = multer({
@@ -74,7 +200,9 @@ const VALID_STATUSES = [
   'sales_closed',
   'contacted',
   'qualified',
-  'lost'
+  'lost',
+  'shell_scheme',
+  'shell scheme'
 ];
 const VALID_EXPOS = ['website', 'referral', 'social_media', 'cold_call', 'email', 'other'];
 
@@ -82,10 +210,43 @@ const VALID_EXPOS = ['website', 'referral', 'social_media', 'cold_call', 'email'
 // @route  GET /api/leads
 router.get('/', checkPermission('leads', 'leads-list', 'canView'), async (req, res) => {
   try {
-    const { search = '', status, expo, expoName, startDate, endDate, date, page = 1, limit = 10 } = req.query;
+    const {
+      search = '',
+      status,
+      expo,
+      expoName,
+      assignedTo,
+      startDate,
+      endDate,
+      date,
+      companyId,
+      page = 1,
+      limit = 10
+    } = req.query;
+
+    // User's allowed company IDs
+    const allowedCompanyIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+      ? req.user.companyIds
+      : (req.user.companyId ? [req.user.companyId] : []);
 
     // Base search + expo + org scope (shared between table and badge counts)
     const baseWhere = {};
+    if (!req.user.isSuperAdmin) {
+      if (allowedCompanyIds.length === 0 || companyId === 'none') {
+        // User not mapped to any company -> Show NOTHING (0 leads)
+        baseWhere.companyId = '00000000-0000-0000-0000-000000000000';
+      } else if (companyId && companyId !== 'all') {
+        if (allowedCompanyIds.includes(companyId)) {
+          baseWhere.companyId = companyId;
+        } else {
+          baseWhere.companyId = '00000000-0000-0000-0000-000000000000';
+        }
+      } else {
+        baseWhere.companyId = { [Op.in]: allowedCompanyIds };
+      }
+    } else if (companyId && companyId !== 'all') {
+      baseWhere.companyId = companyId === 'none' ? '00000000-0000-0000-0000-000000000000' : companyId;
+    }
     if (search) {
       baseWhere[Op.or] = [
         { name: { [Op.iLike]: `%${search}%` } },
@@ -120,13 +281,24 @@ router.get('/', checkPermission('leads', 'leads-list', 'canView'), async (req, r
       baseWhere.createdAt = dateCond;
     }
 
-    // Scope by org / role hierarchy
+    // Scope by org / role hierarchy / UAM leads-all permission
     const { getDeptHeadScope } = require('../utils/departmentScope');
     const scopeInfo = await getDeptHeadScope(req.user);
     const { isSuper, isOrgAdmin, isCompanyAdmin, isDeptHead, teamUserIds } = scopeInfo;
 
+    let hasLeadsAll = isSuper || isOrgAdmin;
+    if (!hasLeadsAll && req.user.roleId) {
+      const permAll = await Permission.findOne({
+        where: { roleId: req.user.roleId, module: 'leads', screen: 'leads-all', canView: true }
+      });
+      if (permAll) hasLeadsAll = true;
+    }
+
     if (!isSuper) {
-      if (isOrgAdmin && req.user.organizationId) {
+      if (hasLeadsAll && req.user.organizationId) {
+        // User with leads-all can view all leads across their organization without assignee restriction
+        baseWhere.organizationId = req.user.organizationId;
+      } else if (isOrgAdmin && req.user.organizationId) {
         baseWhere.organizationId = req.user.organizationId;
       } else if (isCompanyAdmin && req.user.companyId) {
         // Company admin sees leads assigned to company users or unassigned in company scope
@@ -147,19 +319,40 @@ router.get('/', checkPermission('leads', 'leads-list', 'canView'), async (req, r
       }
     }
 
+    // Specific Assignee filter (within permissible scope)
+    if (assignedTo !== undefined && assignedTo !== '') {
+      if (assignedTo === 'unassigned') {
+        baseWhere.assignedTo = null;
+      } else if (isSuper || isOrgAdmin || hasLeadsAll) {
+        baseWhere.assignedTo = assignedTo;
+      } else if (isDeptHead && teamUserIds.includes(assignedTo)) {
+        baseWhere.assignedTo = assignedTo;
+      } else if (isCompanyAdmin) {
+        baseWhere.assignedTo = assignedTo;
+      } else if (assignedTo === req.user.id) {
+        baseWhere.assignedTo = req.user.id;
+      }
+    }
+
+    const parsedLimit = Math.max(1, Math.min(100, parseInt(limit, 10) || 10));
+    const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+
     // Table query — includes status filter if provided
     const tableWhere = { ...baseWhere };
     if (status) tableWhere.status = status;
 
     const { count, rows } = await Lead.findAndCountAll({
       where: tableWhere,
+      distinct: true,
       include: [
-        { model: User, as: 'assignee', attributes: ['id', 'name', 'email'] },
-        { model: Organization, as: 'organization', attributes: ['id', 'name'] }
+        { model: User, as: 'assignee', attributes: ['id', 'name', 'email', 'companyId'] },
+        { model: Company, as: 'company', attributes: ['id', 'name', 'code', 'leadFields'] },
+        { model: Organization, as: 'organization', attributes: ['id', 'name'] },
+        { model: Expo, as: 'expoMaster', attributes: ['id', 'name', 'type', 'startDate', 'endDate', 'venue'] }
       ],
-      order: [['createdAt', 'DESC']],
-      limit: Number(limit),
-      offset: (Number(page) - 1) * Number(limit)
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
+      limit: parsedLimit,
+      offset: (parsedPage - 1) * parsedLimit
     });
 
     // Per-status badge counts — uses baseWhere WITHOUT status filter
@@ -177,7 +370,18 @@ router.get('/', checkPermission('leads', 'leads-list', 'canView'), async (req, r
     const statusCounts = {};
     statusCountRows.forEach(r => { statusCounts[r.status] = parseInt(r.count, 10); });
 
-    // Distinct expo names for dropdown / auto-complete
+    // Master Expos List + Distinct legacy expo names
+    const masterExpos = await Expo.findAll({
+      where: {
+        isActive: true,
+        ...(req.user.organizationId && !isSuper ? {
+          [Op.or]: [{ organizationId: req.user.organizationId }, { organizationId: null }]
+        } : {})
+      },
+      attributes: ['id', 'name', 'type', 'startDate', 'endDate', 'venue', 'city'],
+      order: [['name', 'ASC']]
+    }).catch(() => []);
+
     const distinctExpos = await Lead.findAll({
       attributes: [[sequelize.fn('DISTINCT', sequelize.col('expoName')), 'expoName']],
       where: {
@@ -186,18 +390,43 @@ router.get('/', checkPermission('leads', 'leads-list', 'canView'), async (req, r
       },
       raw: true
     }).catch(() => []);
-    const expoNames = distinctExpos.map(e => e.expoName).filter(Boolean).sort();
+    const leadExpoNames = distinctExpos.map(e => e.expoName).filter(Boolean);
+    const masterExpoNames = masterExpos.map(e => e.name).filter(Boolean);
+    const expoNames = Array.from(new Set([...masterExpoNames, ...leadExpoNames])).sort((a, b) => a.localeCompare(b));
+
+    // Assignees for filter dropdown
+    const assigneesWhere = { isActive: true };
+    if (!isSuper) {
+      if (isOrgAdmin && req.user.organizationId) {
+        assigneesWhere.organizationId = req.user.organizationId;
+      } else if (isCompanyAdmin && req.user.companyId) {
+        assigneesWhere.companyId = req.user.companyId;
+      } else if (isDeptHead && teamUserIds.length > 0) {
+        assigneesWhere.id = { [Op.in]: [...teamUserIds, req.user.id] };
+      } else if (req.user.organizationId) {
+        assigneesWhere.organizationId = req.user.organizationId;
+      }
+    }
+    const assigneesList = await User.findAll({
+      where: assigneesWhere,
+      attributes: ['id', 'name', 'email'],
+      order: [['name', 'ASC']]
+    }).catch(() => []);
 
     res.json({
       success: true,
       total: count,
-      page: Number(page),
-      limit: Number(limit),
+      page: parsedPage,
+      limit: parsedLimit,
+      totalPages: Math.ceil(count / parsedLimit) || 1,
       leads: rows,
       statusCounts,
-      expoNames
+      expoNames,
+      expos: masterExpos,
+      assignees: assigneesList
     });
   } catch (error) {
+    console.error('[Leads Route Error]:', error);
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }
 });
@@ -221,11 +450,19 @@ router.get('/:id', checkPermission('leads', 'leads-list', 'canView'), async (req
     const scopeInfo = await getDeptHeadScope(req.user);
     const { isSuper, isOrgAdmin, isCompanyAdmin, isDeptHead, teamUserIds } = scopeInfo;
 
+    let hasLeadsAll = isSuper || isOrgAdmin;
+    if (!hasLeadsAll && req.user.roleId) {
+      const permAll = await Permission.findOne({
+        where: { roleId: req.user.roleId, module: 'leads', screen: 'leads-all', canView: true }
+      });
+      if (permAll) hasLeadsAll = true;
+    }
+
     let isAuthorized = false;
     if (isSuper) {
       isAuthorized = true;
     } else if (lead.organizationId === req.user.organizationId) {
-      if (isOrgAdmin) {
+      if (isOrgAdmin || hasLeadsAll) {
         isAuthorized = true;
       } else if (lead.assignedTo === req.user.id) {
         isAuthorized = true;
@@ -247,6 +484,7 @@ router.get('/:id', checkPermission('leads', 'leads-list', 'canView'), async (req
 
     res.json({ success: true, lead });
   } catch (error) {
+    console.error('[Leads Route Error]:', error);
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }
 });
@@ -257,11 +495,50 @@ router.post('/', checkPermission('leads', 'leads-list', 'canCreate'), async (req
   try {
     const {
       name, companyName, email, phone, status, expo, value, notes, assignedTo,
-      designation, expoType, expoName, address, expoMode, lastContactedDate, nextFollowUp, alternatePhone,
-      paidAmount, vendorPaidAmount, designStatus
+      designation, expoType, expoName, expoId, address, expoMode, lastContactedDate, nextFollowUp, alternatePhone,
+      expoDate, productionDate,
+      paidAmount, vendorPaidAmount, designStatus, createdAt
     } = req.body;
+
+    let resolvedExpoId = expoId || null;
+    let resolvedExpoName = expoName ? expoName.trim() : null;
+    if (resolvedExpoId) {
+      const ex = await Expo.findByPk(resolvedExpoId);
+      if (ex) {
+        resolvedExpoName = ex.name;
+      }
+    } else if (resolvedExpoName) {
+      const ex = await Expo.findOne({
+        where: sequelize.where(
+          sequelize.fn('LOWER', sequelize.fn('TRIM', sequelize.col('name'))),
+          resolvedExpoName.toLowerCase()
+        )
+      });
+      if (ex) {
+        resolvedExpoId = ex.id;
+        resolvedExpoName = ex.name;
+      }
+    }
     const effectiveCompany = (companyName || name || '').trim();
     if (!effectiveCompany) return res.status(400).json({ success: false, message: 'Company Name is required' });
+
+    let customCreatedAt = undefined;
+    if (createdAt) {
+      const isSuper = req.user.isSuperAdmin || req.user.role?.level === 'super_admin';
+      let canEditUpload = isSuper;
+      if (!canEditUpload && req.user.roleId) {
+        const perm = await Permission.findOne({
+          where: { roleId: req.user.roleId, module: 'leads', screen: 'lead-edit-upload-date', canEdit: true }
+        });
+        if (perm) canEditUpload = true;
+      }
+      if (canEditUpload) {
+        const parsed = new Date(createdAt);
+        if (!isNaN(parsed.getTime())) {
+          customCreatedAt = parsed;
+        }
+      }
+    }
 
     let leadStatus = status || 'new';
     if (leadStatus === 'sales_closed') leadStatus = 'converted';
@@ -269,6 +546,32 @@ router.post('/', checkPermission('leads', 'leads-list', 'canCreate'), async (req
     let effectiveLastContactedDate = null;
     if (leadStatus !== 'new') {
       effectiveLastContactedDate = lastContactedDate || new Date().toISOString().split('T')[0];
+    }
+
+    const allowedCompanyIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+      ? req.user.companyIds
+      : (req.user.companyId ? [req.user.companyId] : []);
+
+    let finalCompanyId = req.body.companyId || null;
+    const targetAssigneeId = assignedTo || req.user.id;
+
+    if (!req.user.isSuperAdmin) {
+      if (allowedCompanyIds.length === 0) {
+        return res.status(403).json({ success: false, message: 'You are not assigned to any company. Cannot create leads.' });
+      }
+      if (finalCompanyId && allowedCompanyIds.includes(finalCompanyId)) {
+        // permitted
+      } else {
+        finalCompanyId = allowedCompanyIds[0];
+      }
+    } else {
+      if (!finalCompanyId && targetAssigneeId) {
+        const assigneeUser = await User.findByPk(targetAssigneeId, { attributes: ['companyId'] });
+        if (assigneeUser?.companyId) finalCompanyId = assigneeUser.companyId;
+      }
+      if (!finalCompanyId && req.user.companyId) {
+        finalCompanyId = req.user.companyId;
+      }
     }
 
     const lead = await Lead.create({
@@ -280,23 +583,39 @@ router.post('/', checkPermission('leads', 'leads-list', 'canCreate'), async (req
       expo: expo || 'other',
       value: value || 0,
       notes: notes || null,
-      assignedTo: assignedTo || req.user.id, // ✅ Auto-assign to creator always
+      assignedTo: targetAssigneeId, // ✅ Auto-assign to creator always
       designation: designation || null,
       expoType: expoType || null,
-      expoName: expoName || null,
+      expoName: resolvedExpoName || null,
+      expoId: resolvedExpoId || null,
       address: address || null,
       expoMode: expoMode || null,
       lastContactedDate: effectiveLastContactedDate,
       nextFollowUp: nextFollowUp || null,
       alternatePhone: alternatePhone || null,
+      expoDate: expoDate || null,
+      productionDate: productionDate || null,
       paidAmount: paidAmount || 0,
       vendorPaidAmount: vendorPaidAmount || 0,
       designStatus: designStatus || 'pending',
-      organizationId: req.user.organizationId || null
+      organizationId: req.user.organizationId || null,
+      companyId: finalCompanyId,
+      customFields: (typeof req.body.customFields === 'object' && req.body.customFields !== null ? req.body.customFields : {}),
+      ...(customCreatedAt ? { createdAt: customCreatedAt } : {})
     });
 
+    if (customCreatedAt) {
+      await Lead.sequelize.query(
+        'UPDATE crm_leads SET "createdAt" = :dt WHERE id = :id',
+        { replacements: { dt: customCreatedAt, id: lead.id } }
+      );
+    }
+
     const created = await Lead.findByPk(lead.id, {
-      include: [{ model: User, as: 'assignee', attributes: ['id', 'name', 'email'] }]
+      include: [
+        { model: User, as: 'assignee', attributes: ['id', 'name', 'email'] },
+        { model: Company, as: 'company', attributes: ['id', 'name', 'code', 'leadFields'] }
+      ]
     });
 
     if (leadStatus === 'requirement_received') {
@@ -317,6 +636,7 @@ router.post('/', checkPermission('leads', 'leads-list', 'canCreate'), async (req
 
     res.status(201).json({ success: true, message: 'Lead created successfully', lead: created });
   } catch (error) {
+    console.error('[Leads Route Error]:', error);
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }
 });
@@ -332,7 +652,7 @@ router.put('/:id', async (req, res, next) => {
 
     // Check if user has edit permission for leads, closed sales list/all, or financial fields
     const hasLeadsEdit = await Permission.findOne({
-      where: { roleId: req.user.roleId, module: 'leads', screen: 'leads-list', canEdit: true }
+      where: { roleId: req.user.roleId, module: 'leads', screen: { [Op.in]: ['leads-list', 'leads-all'] }, canEdit: true }
     });
     
     const hasClosedSalesEdit = await Permission.findOne({
@@ -369,12 +689,31 @@ router.put('/:id', async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Access denied: You cannot edit leads from another organization' });
     }
 
+    const allowedCompanyIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+      ? req.user.companyIds
+      : (req.user.companyId ? [req.user.companyId] : []);
+
+    if (!req.user.isSuperAdmin) {
+      if (allowedCompanyIds.length === 0 || (lead.companyId && !allowedCompanyIds.includes(lead.companyId))) {
+        return res.status(403).json({ success: false, message: 'Access denied: You cannot edit leads belonging to another company' });
+      }
+    }
+
     const {
       name, companyName, email, phone, status, expo, value, notes, assignedTo,
-      designation, expoType, expoName, address, expoMode, lastContactedDate, nextFollowUp, alternatePhone,
-      paidAmount, vendorPaidAmount, designStatus
+      designation, expoType, expoName, expoId, address, expoMode, lastContactedDate, nextFollowUp, alternatePhone,
+      expoDate, productionDate,
+      paidAmount, vendorPaidAmount, designStatus, createdAt,
+      applyGst, applyTds, gstAmount, tdsAmount, totalValue,
+      companyId, customFields
     } = req.body;
     const updates = {};
+    if (companyId !== undefined) updates.companyId = companyId || null;
+    if (customFields !== undefined) {
+      updates.customFields = typeof customFields === 'object' && customFields !== null
+        ? { ...(lead.customFields || {}), ...customFields }
+        : (lead.customFields || {});
+    }
     if (name !== undefined) updates.name = name;
     if (companyName !== undefined) updates.companyName = companyName;
     if (email !== undefined) updates.email = email;
@@ -385,18 +724,57 @@ router.put('/:id', async (req, res, next) => {
     if (assignedTo !== undefined) updates.assignedTo = assignedTo || null;
     if (designation !== undefined) updates.designation = designation;
     if (expoType !== undefined) updates.expoType = expoType;
-    if (expoName !== undefined) updates.expoName = expoName;
+    if (expoId !== undefined) {
+      updates.expoId = expoId || null;
+      if (expoId) {
+        const ex = await Expo.findByPk(expoId);
+        if (ex) updates.expoName = ex.name;
+      }
+    }
+    if (expoName !== undefined && updates.expoName === undefined) {
+      updates.expoName = expoName ? expoName.trim() : null;
+      if (expoName && !updates.expoId) {
+        const ex = await Expo.findOne({
+          where: sequelize.where(
+            sequelize.fn('LOWER', sequelize.fn('TRIM', sequelize.col('name'))),
+            expoName.trim().toLowerCase()
+          )
+        });
+        if (ex) updates.expoId = ex.id;
+      }
+    }
     if (address !== undefined) updates.address = address;
     if (expoMode !== undefined) updates.expoMode = expoMode;
+    if (expoDate !== undefined) updates.expoDate = expoDate ? expoDate : null;
+    if (productionDate !== undefined) updates.productionDate = productionDate ? productionDate : null;
     if (nextFollowUp !== undefined) updates.nextFollowUp = nextFollowUp || null;
     if (alternatePhone !== undefined) updates.alternatePhone = alternatePhone;
     if (paidAmount !== undefined) updates.paidAmount = paidAmount;
     if (vendorPaidAmount !== undefined) updates.vendorPaidAmount = vendorPaidAmount;
     if (designStatus !== undefined) updates.designStatus = designStatus;
+    if (applyGst !== undefined) updates.applyGst = Boolean(applyGst);
+    if (applyTds !== undefined) updates.applyTds = Boolean(applyTds);
+    if (gstAmount !== undefined) updates.gstAmount = parseFloat(gstAmount) || 0;
+    if (tdsAmount !== undefined) updates.tdsAmount = parseFloat(tdsAmount) || 0;
+    if (totalValue !== undefined) updates.totalValue = totalValue === null || totalValue === '' ? null : (parseFloat(totalValue) || 0);
+    if (createdAt !== undefined && createdAt !== null && createdAt !== '') {
+      const parsed = new Date(createdAt);
+      if (!isNaN(parsed.getTime())) {
+        updates.createdAt = parsed;
+      }
+    }
 
-    // Enforce field-level edit permissions for financial fields
-    const isSuper = req.user.isSuperAdmin || req.user.role?.level === 'super_admin';
+    // Enforce field-level edit permissions for financial fields and upload date
+    const isSuper = req.user.isSuperAdmin || req.user.role?.level === 'super_admin' || req.user.role?.level === 'admin' || req.user.role?.level === 'org_admin' || req.user.role?.level === 'company_admin' || req.user.role?.name?.toLowerCase().includes('admin');
     if (!isSuper) {
+      if (updates.createdAt !== undefined) {
+        const canEditUpload = await Permission.findOne({
+          where: { roleId: req.user.roleId, module: 'leads', screen: 'lead-edit-upload-date', canEdit: true }
+        });
+        if (!canEditUpload) {
+          delete updates.createdAt;
+        }
+      }
       if (value !== undefined && parseFloat(value) !== parseFloat(lead.value)) {
         const canEditVal = await Permission.findOne({
           where: { roleId: req.user.roleId, module: 'closed_sales', screen: 'closed-sales-value', canEdit: true }
@@ -445,7 +823,20 @@ router.put('/:id', async (req, res, next) => {
       }
     }
 
+    const targetCreatedAt = updates.createdAt;
+    if (targetCreatedAt) {
+      delete updates.createdAt;
+    }
+
     await lead.update(updates);
+
+    if (targetCreatedAt) {
+      await Lead.sequelize.query(
+        'UPDATE crm_leads SET "createdAt" = :dt WHERE id = :id',
+        { replacements: { dt: targetCreatedAt, id: lead.id } }
+      );
+      await lead.reload();
+    }
 
     if (updates.status === 'requirement_received' || (lead.status === 'requirement_received' && updates.designStatus !== 'completed')) {
       const { DesignOrder } = require('../models');
@@ -464,7 +855,11 @@ router.put('/:id', async (req, res, next) => {
     }
 
     const updated = await Lead.findByPk(lead.id, {
-      include: [{ model: User, as: 'assignee', attributes: ['id', 'name', 'email'] }]
+      include: [
+        { model: User, as: 'assignee', attributes: ['id', 'name', 'email'] },
+        { model: Company, as: 'company', attributes: ['id', 'name', 'code', 'leadFields'] },
+        { model: Expo, as: 'expoMaster', attributes: ['id', 'name', 'type', 'startDate', 'endDate', 'venue'] }
+      ]
     });
 
     const { logAction } = require('../utils/auditLogger');
@@ -472,12 +867,26 @@ router.put('/:id', async (req, res, next) => {
     const logModule = isClosedSalesAction ? 'closed_sales' : 'leads';
     await logAction(req, 'UPDATE', logModule, lead.id, lead.companyName || lead.name, {
       description: `Updated lead "${lead.companyName || lead.name}"`,
-      changes: updates
+      changes: { ...updates, ...(targetCreatedAt ? { createdAt: targetCreatedAt } : {}) }
     });
+
+    // Notify assigned user if lead was assigned/reassigned
+    if (updates.assignedTo && String(updates.assignedTo) !== String(req.user.id)) {
+      try {
+        const { sendPushToUser } = require('../utils/webPush');
+        sendPushToUser(updates.assignedTo, {
+          title: '🎯 Lead Assigned',
+          body: `You have been assigned lead: "${lead.companyName || lead.name}" by ${req.user.name}`,
+          url: '/leads',
+          tag: `lead-assigned-${lead.id}`
+        }).catch(err => console.warn('[Lead WebPush error]:', err.message));
+      } catch (e) {}
+    }
 
     res.json({ success: true, message: 'Lead updated successfully', lead: updated });
   } catch (error) {
     console.error('❌ Lead update execution error:', error);
+    console.error('[Leads Route Error]:', error);
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }
 });
@@ -497,6 +906,16 @@ router.delete('/bulk-delete', checkPermission('leads', 'leads-list', 'canDelete'
       where.organizationId = req.user.organizationId;
     }
 
+    if (!req.user.isSuperAdmin) {
+      const allowedCompanyIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+        ? req.user.companyIds
+        : (req.user.companyId ? [req.user.companyId] : []);
+      if (allowedCompanyIds.length === 0) {
+        return res.status(403).json({ success: false, message: 'You are not assigned to any company' });
+      }
+      where.companyId = { [Op.in]: allowedCompanyIds };
+    }
+
     const deleted = await Lead.destroy({ where });
 
     const { logAction } = require('../utils/auditLogger');
@@ -504,6 +923,7 @@ router.delete('/bulk-delete', checkPermission('leads', 'leads-list', 'canDelete'
 
     res.json({ success: true, message: `${deleted} lead(s) deleted successfully`, count: deleted });
   } catch (error) {
+    console.error('[Leads Route Error]:', error);
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }
 });
@@ -519,6 +939,16 @@ router.delete('/:id', checkPermission('leads', 'leads-list', 'canDelete'), async
       return res.status(403).json({ success: false, message: 'Access denied: You cannot delete leads from another organization' });
     }
 
+    const allowedCompanyIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+      ? req.user.companyIds
+      : (req.user.companyId ? [req.user.companyId] : []);
+
+    if (!req.user.isSuperAdmin) {
+      if (allowedCompanyIds.length === 0 || (lead.companyId && !allowedCompanyIds.includes(lead.companyId))) {
+        return res.status(403).json({ success: false, message: 'Access denied: You cannot delete leads from another company' });
+      }
+    }
+
     await lead.destroy();
 
     const { logAction } = require('../utils/auditLogger');
@@ -526,6 +956,7 @@ router.delete('/:id', checkPermission('leads', 'leads-list', 'canDelete'), async
 
     res.json({ success: true, message: 'Lead deleted successfully' });
   } catch (error) {
+    console.error('[Leads Route Error]:', error);
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }
 });
@@ -601,6 +1032,8 @@ router.post('/bulk-upload', checkPermission('leads', 'leads-list', 'canCreate'),
         status = 'lost';
       } else if (['converted', 'won', 'closed_won'].includes(statusRaw)) {
         status = 'converted';
+      } else if (['shell_scheme', 'shell scheme', 'shell'].includes(statusRaw)) {
+        status = 'shell_scheme';
       } else if (VALID_STATUSES.includes(statusRaw)) {
         status = statusRaw;
       }
@@ -639,7 +1072,8 @@ router.post('/bulk-upload', checkPermission('leads', 'leads-list', 'canCreate'),
           nextFollowUp: parseCSVDate(row['next follow up'] || row['nextfollowup']),
           alternatePhone: (row['alternate phone'] || row['alternatephone'] || '').trim() || null,
           assignedTo: assignedToId,
-          organizationId: orgId
+          organizationId: orgId,
+          companyId: req.user.companyId || null
         });
         results.created++;
       } catch (err) {
@@ -657,6 +1091,7 @@ router.post('/bulk-upload', checkPermission('leads', 'leads-list', 'canCreate'),
       results
     });
   } catch (error) {
+    console.error('[Leads Route Error]:', error);
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
   }
 });

@@ -110,6 +110,26 @@ router.get('/', checkPermission('performance', 'performance-view', 'canView'), a
     });
 
     const { year, month, day } = req.query;
+    const requestedCompanyId = req.query.companyId;
+
+    // ── Company scope for lead queries ──
+    const allowedCompanyIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+      ? req.user.companyIds
+      : (req.user.companyId ? [req.user.companyId] : []);
+    let companyScopeForLeads = null;
+    if (!isSuper) {
+      if (allowedCompanyIds.length === 0) {
+        companyScopeForLeads = '00000000-0000-0000-0000-000000000000';
+      } else if (requestedCompanyId && requestedCompanyId !== 'all') {
+        companyScopeForLeads = allowedCompanyIds.includes(requestedCompanyId)
+          ? requestedCompanyId
+          : '00000000-0000-0000-0000-000000000000';
+      } else {
+        companyScopeForLeads = { [Op.in]: allowedCompanyIds };
+      }
+    } else if (requestedCompanyId && requestedCompanyId !== 'all') {
+      companyScopeForLeads = requestedCompanyId;
+    }
     let dateWhere = null;
     let activeDateLabel = '';
 
@@ -215,11 +235,13 @@ router.get('/', checkPermission('performance', 'performance-view', 'canView'), a
       } else {
         // Sales / Telecaller statistics
         const createdQuery = { assignedTo: user.id, createdAt: { [Op.between]: [new Date(startDateStr), new Date(endDateStr)] } };
+        if (companyScopeForLeads) createdQuery.companyId = companyScopeForLeads;
         const contactedQuery = { 
           assignedTo: user.id, 
           lastContactedDate: dateWhere,
           status: { [Op.ne]: 'new' } // Lead in 'new' status is NEVER counted as a call made
         };
+        if (companyScopeForLeads) contactedQuery.companyId = companyScopeForLeads;
 
         [totalAssigned, convertedCount, contactedCount, newCount, inProgressCount, qualifiedCount, lostCount] = await Promise.all([
           Lead.count({ where: createdQuery }),
@@ -235,7 +257,8 @@ router.get('/', checkPermission('performance', 'performance-view', 'canView'), a
           where: {
             assignedTo: user.id,
             status: 'converted',
-            createdAt: { [Op.between]: [new Date(startDateStr), new Date(endDateStr)] }
+            createdAt: { [Op.between]: [new Date(startDateStr), new Date(endDateStr)] },
+            ...(companyScopeForLeads ? { companyId: companyScopeForLeads } : {})
           },
           attributes: ['value', 'paidAmount', 'vendorPaidAmount'],
           raw: true

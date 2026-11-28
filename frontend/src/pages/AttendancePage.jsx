@@ -14,6 +14,7 @@ import {
   useGetAllHolidaysQuery,
   useCheckInMutation,
   useCheckOutMutation,
+  useExtendSessionMutation,
   useAddHolidayMutation,
   useDeleteHolidayMutation,
   useGetMyRegularizationsQuery,
@@ -23,9 +24,59 @@ import {
   useGetPayrollSummaryQuery
 } from '../store/apiSlice';
 
+// ── IST Formatting & Date Helpers ──
+export const formatTime = (timeStr, includeSeconds = false) => {
+  if (!timeStr) return '-';
+  try {
+    return new Date(timeStr).toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(includeSeconds ? { second: '2-digit' } : {}),
+      hour12: true
+    });
+  } catch {
+    return new Date(timeStr).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+};
+
+export const getISTDateStr = (dateInput = new Date()) => {
+  try {
+    const d = typeof dateInput === 'string' || typeof dateInput === 'number' ? new Date(dateInput) : dateInput;
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(d);
+  } catch {
+    return new Date().toLocaleDateString('en-CA');
+  }
+};
+
+export const calculateDuration = (checkInTime, checkOutTime) => {
+  if (!checkInTime || !checkOutTime) return '-';
+  const diffMs = new Date(checkOutTime) - new Date(checkInTime);
+  if (diffMs < 0) return '-';
+  const totalMins = Math.floor(diffMs / (1000 * 60));
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return `${hrs} hrs ${mins} mins`;
+};
+
 const AttendancePage = () => {
   const { user, hasPermission } = useAuth();
   const isAdmin = ['super_admin', 'org_admin', 'company_admin'].includes(user?.role?.level) || user?.isSuperAdmin;
+
+  // UAM Permissions for Attendance Tabs & Scoping (declared before hooks/effects)
+  const canSeeCalendar = user?.isSuperAdmin || hasPermission('attendance', 'attendance-list', 'canView');
+  const canSeeMyCorrections = user?.isSuperAdmin || hasPermission('attendance', 'attendance-my-corrections', 'canView') || hasPermission('attendance', 'attendance-list', 'canView');
+  const canSeeCorrectionApprovals = user?.isSuperAdmin || hasPermission('attendance', 'attendance-correction-approvals', 'canView') || (isAdmin && hasPermission('attendance', 'attendance-correction-approvals', 'canView') !== false);
+  const canSeePayroll = user?.isSuperAdmin || hasPermission('attendance', 'attendance-payroll', 'canView');
+  const canSeeTeamLogs = user?.isSuperAdmin || hasPermission('attendance', 'attendance-team', 'canView') || hasPermission('attendance', 'attendance-all-departments', 'canView');
+  const canSeeHolidays = user?.isSuperAdmin || hasPermission('attendance', 'attendance-holidays', 'canView') || (isAdmin && hasPermission('attendance', 'attendance-holidays', 'canView') !== false);
+  const hasAllDeptsPerm = hasPermission('attendance', 'attendance-all-departments', 'canView');
+  const canAccessTeam = canSeeTeamLogs || canSeeCorrectionApprovals || canSeePayroll;
 
   const [activeTab, setActiveTab] = useState('my-attendance');
 
@@ -35,32 +86,51 @@ const AttendancePage = () => {
   const [holidayType, setHolidayType] = useState('public');
   const [holidayDesc, setHolidayDesc] = useState('');
 
+  // Server time synchronization offset (Server time - Client time in ms)
+  const [serverOffset, setServerOffset] = useState(0);
+  const [currentServerTime, setCurrentServerTime] = useState(() => new Date());
+
   // Calendar parameters
-  const [currentYear, setCurrentYear] = useState(new Date().getFullYear());
-  const [currentMonth, setCurrentMonth] = useState(new Date().getMonth() + 1);
+  const [currentYear, setCurrentYear] = useState(() => new Date().getFullYear());
+  const [currentMonth, setCurrentMonth] = useState(() => new Date().getMonth() + 1);
 
   // Filter States
-  const todayDateStr = new Date().toLocaleDateString('en-CA');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDept, setSelectedDept] = useState('All');
   const [selectedStatus, setSelectedStatus] = useState('All');
 
   // Date Period & Monthly Filter States
   const [periodPreset, setPeriodPreset] = useState('today'); // 'today' | 'this_month' | 'last_month' | 'month_picker' | 'custom'
-  const [startDate, setStartDate] = useState(todayDateStr);
-  const [endDate, setEndDate] = useState(todayDateStr);
+  const [startDate, setStartDate] = useState(() => getISTDateStr());
+  const [endDate, setEndDate] = useState(() => getISTDateStr());
   const [filterMonth, setFilterMonth] = useState(String(new Date().getMonth() + 1));
   const [filterYear, setFilterYear] = useState(String(new Date().getFullYear()));
+
+  // Auto-sync active tab when permissions load or switch
+  useEffect(() => {
+    const visibleTabIds = [
+      canSeeCalendar && 'my-attendance',
+      canSeeMyCorrections && 'my-regularizations',
+      canSeeCorrectionApprovals && 'team-regularizations',
+      canSeePayroll && 'payroll-summary',
+      canSeeTeamLogs && 'team-attendance',
+      canSeeHolidays && 'admin-holidays'
+    ].filter(Boolean);
+
+    if (visibleTabIds.length > 0 && !visibleTabIds.includes(activeTab)) {
+      setActiveTab(visibleTabIds[0]);
+    }
+  }, [canSeeCalendar, canSeeMyCorrections, canSeeCorrectionApprovals, canSeePayroll, canSeeTeamLogs, canSeeHolidays, activeTab]);
 
   // Handlers for period selection
   const handlePeriodPresetChange = (preset) => {
     setPeriodPreset(preset);
-    const now = new Date();
-    const currYear = now.getFullYear();
-    const currMonth = now.getMonth() + 1;
+    const now = new Date(Date.now() + serverOffset);
+    const currYear = parseInt(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric' }).format(now), 10);
+    const currMonth = parseInt(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', month: 'numeric' }).format(now), 10);
 
     if (preset === 'today') {
-      const t = now.toLocaleDateString('en-CA');
+      const t = getISTDateStr(now);
       setStartDate(t);
       setEndDate(t);
     } else if (preset === 'this_month') {
@@ -101,16 +171,48 @@ const AttendancePage = () => {
   const holidays = summaryData?.holidays || [];
   const hasTeamAccess = summaryData?.hasTeamAccess || false;
 
-  // UAM Permissions for Attendance Scoping
-  const hasTeamPerm = hasPermission('attendance', ['attendance-team', 'attendance-all-departments'], 'canView');
-  const hasAllDeptsPerm = hasPermission('attendance', 'attendance-all-departments', 'canView');
-  const canAccessTeam = isAdmin || hasTeamAccess || hasTeamPerm;
+  // Synchronize server time and calendar month/year from summaryData
+  const syncedServerRef = useRef(false);
+  useEffect(() => {
+    if (summaryData?.serverTime) {
+      const serverMs = new Date(summaryData.serverTime).getTime();
+      const clientMs = Date.now();
+      const offset = serverMs - clientMs;
+      setServerOffset(offset);
+      setCurrentServerTime(new Date(Date.now() + offset));
+    }
+    if (summaryData?.serverYear && summaryData?.serverMonth && !syncedServerRef.current) {
+      syncedServerRef.current = true;
+      setCurrentYear(summaryData.serverYear);
+      setCurrentMonth(summaryData.serverMonth);
+      if (periodPreset === 'today' && summaryData?.serverDate) {
+        setStartDate(summaryData.serverDate);
+        setEndDate(summaryData.serverDate);
+      }
+    }
+  }, [summaryData?.serverTime, summaryData?.serverYear, summaryData?.serverMonth, summaryData?.serverDate, periodPreset]);
+
+  // Keep live ticking clock synced with server time
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentServerTime(new Date(Date.now() + serverOffset));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [serverOffset]);
+
+  const liveTimeString = currentServerTime.toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true
+  });
 
   const { data: teamData, isLoading: loadingTeam, refetch: refetchTeamData } = useGetTeamTodayQuery({
     startDate,
     endDate
   }, {
-    skip: !canAccessTeam
+    skip: !canSeeTeamLogs
   });
   const teamAttendance = teamData?.teamAttendance || [];
   const canSwitchAllDepts = isAdmin || hasAllDeptsPerm || Boolean(teamData?.canSwitchAllDepts);
@@ -131,14 +233,16 @@ const AttendancePage = () => {
     }
   }, [canSwitchAllDepts, user?.department?.name, teamData?.userDeptName, availableDepts.length]);
 
-  // Filter team attendance logs
+  // Filter team attendance logs safely
   const filteredTeamAttendance = teamAttendance.filter(member => {
-    const matchesSearch = member.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          (member.role && member.role.toLowerCase().includes(searchQuery.toLowerCase()));
+    const memberName = (member?.name || '').toLowerCase();
+    const memberRole = (member?.role || '').toLowerCase();
+    const q = (searchQuery || '').toLowerCase();
+    const matchesSearch = memberName.includes(q) || memberRole.includes(q);
 
-    const matchesDept = selectedDept === 'All' || member.department === selectedDept;
+    const matchesDept = selectedDept === 'All' || member?.department === selectedDept;
 
-    const statusStr = member.log ? member.log.status : 'absent';
+    const statusStr = member?.log ? member.log.status : 'absent';
     const matchesStatus = selectedStatus === 'All' || statusStr === selectedStatus;
 
     return matchesSearch && matchesDept && matchesStatus;
@@ -153,8 +257,8 @@ const AttendancePage = () => {
       : ['Member Name', 'Department', 'Role', 'Check-in Time', 'Check-out Time', 'Work Duration', 'Status'];
 
     const rows = filteredTeamAttendance.map(member => {
-      const checkInStr = member.log?.checkIn ? new Date(member.log.checkIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '-';
-      const checkOutStr = member.log?.checkOut ? new Date(member.log.checkOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '-';
+      const checkInStr = member.log?.checkIn ? formatTime(member.log.checkIn) : '-';
+      const checkOutStr = member.log?.checkOut ? formatTime(member.log.checkOut) : '-';
       const durationStr = member.log?.checkIn ? calculateDuration(member.log.checkIn, member.log.checkOut) : '-';
       const statusStr = member.log ? member.log.status.toUpperCase() : 'ABSENT';
       const notesStr = member.log?.notes || '-';
@@ -207,7 +311,7 @@ const AttendancePage = () => {
   };
 
   const { data: holidaysData } = useGetAllHolidaysQuery(undefined, {
-    skip: !isAdmin
+    skip: !canSeeHolidays
   });
   const allHolidays = holidaysData?.holidays || [];
 
@@ -224,21 +328,47 @@ const AttendancePage = () => {
   const [regReason, setRegReason] = useState('');
   const [submittingReg, setSubmittingReg] = useState(false);
 
-  const { data: myRegsData, isLoading: loadingMyRegs, refetch: refetchMyRegs } = useGetMyRegularizationsQuery();
+  const { data: myRegsData, isLoading: loadingMyRegs, refetch: refetchMyRegs } = useGetMyRegularizationsQuery(undefined, {
+    skip: !canSeeMyCorrections
+  });
   const myRegs = myRegsData?.requests || [];
 
   const { data: teamRegsData, isLoading: loadingTeamRegs, refetch: refetchTeamRegs } = useGetTeamRegularizationsQuery(undefined, {
-    skip: !isAdmin && !hasTeamAccess
+    skip: !canSeeCorrectionApprovals
   });
   const teamRegs = teamRegsData?.requests || [];
 
   const [applyRegularization] = useApplyRegularizationMutation();
   const [updateRegularizationStatus] = useUpdateRegularizationStatusMutation();
 
+  // Extend Shift States & Hooks
+  const [showExtendModal, setShowExtendModal] = useState(false);
+  const [extendHours, setExtendHours] = useState(1);
+  const [extendSession, { isLoading: extendingSession }] = useExtendSessionMutation();
+
+  const handleExtendSubmit = async () => {
+    const numHours = parseFloat(extendHours);
+    if (!numHours || numHours <= 0) {
+      return toast.error('Please select valid extension hours');
+    }
+    try {
+      const res = await extendSession({ hours: numHours }).unwrap();
+      toast.success(res.message || `Shift extended by +${numHours} hr(s)!`);
+      if (res.attendance || res.todayLog) {
+        setCheckedInTodayRecord(res.attendance || res.todayLog);
+      }
+      setShowExtendModal(false);
+      if (refetchSummary) refetchSummary();
+      if (refetchTeamData) refetchTeamData();
+    } catch (err) {
+      toast.error(err.data?.message || 'Failed to extend shift');
+    }
+  };
+
   // Payroll Summary States & Hooks
   const [payrollMonth, setPayrollMonth] = useState(`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`);
   const { data: payrollData, isLoading: loadingPayroll } = useGetPayrollSummaryQuery({ month: payrollMonth }, {
-    skip: !isAdmin && !hasTeamAccess
+    skip: !canSeePayroll
   });
   const payrollEmployees = payrollData?.employees || [];
 
@@ -250,10 +380,12 @@ const AttendancePage = () => {
     }
     setSubmittingReg(true);
     try {
+      const inTimeClean = regInTime.length === 5 ? `${regInTime}:00` : regInTime;
+      const outTimeClean = regOutTime.length === 5 ? `${regOutTime}:00` : regOutTime;
       const res = await applyRegularization({
         date: regDate,
-        checkIn: `${regDate}T${regInTime}:00`,
-        checkOut: `${regDate}T${regOutTime}:00`,
+        checkIn: `${regDate}T${inTimeClean}+05:30`,
+        checkOut: `${regDate}T${outTimeClean}+05:30`,
         reason: regReason
       }).unwrap();
       toast.success(res.message || 'Correction request submitted!');
@@ -279,39 +411,53 @@ const AttendancePage = () => {
     }
   };
 
+  // Authoritative date string for today (in IST)
+  const effectiveTodayStr = summaryData?.serverDate || getISTDateStr(currentServerTime);
+  const todayDateStr = effectiveTodayStr;
+
   // Check if user checked in today
-  const todayStr = new Date().toLocaleDateString('en-CA');
-  const todayLog = logs.find(l => l.date === todayStr) || null;
+  const [checkedInTodayRecord, setCheckedInTodayRecord] = useState(null);
+  const todayLog = checkedInTodayRecord || summaryData?.todayLog || logs.find(l => {
+    if (!l) return false;
+    const logDate = typeof l.date === 'string' ? (l.date.includes('T') ? l.date.split('T')[0] : l.date.slice(0, 10)) : '';
+    const inDate = l.checkIn ? getISTDateStr(l.checkIn) : '';
+    const createdDate = l.createdAt ? getISTDateStr(l.createdAt) : '';
+    return logDate === effectiveTodayStr || inDate === effectiveTodayStr || createdDate === effectiveTodayStr;
+  }) || null;
 
-  // Track if current time is past 09:30 AM shift start cutoff
-  const [isPastShiftStart, setIsPastShiftStart] = useState(() => {
-    const now = new Date();
-    const cutoff = new Date();
-    cutoff.setHours(9, 30, 59, 999);
-    return now > cutoff;
-  });
-
-  useEffect(() => {
-    const checkCutoff = () => {
-      const now = new Date();
-      const cutoff = new Date();
-      cutoff.setHours(9, 30, 59, 999);
-      setIsPastShiftStart(now > cutoff);
-    };
-    checkCutoff();
-    const timer = setInterval(checkCutoff, 10000);
-    return () => clearInterval(timer);
-  }, []);
+  // Track if current time is past 09:30 AM shift start cutoff (calculated strictly in IST)
+  const isPastShiftStart = (() => {
+    if (summaryData?.isPastShiftStart !== undefined && !serverOffset) {
+      return summaryData.isPastShiftStart;
+    }
+    const timeStr = currentServerTime.toLocaleTimeString('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
+    return timeStr > '09:30:59';
+  })();
 
   // Handle check-in
   const handleCheckIn = async () => {
     try {
       const res = await checkIn().unwrap();
       toast.success(res.message || 'Checked in successfully!');
+      if (res.attendance || res.todayLog) {
+        setCheckedInTodayRecord(res.attendance || res.todayLog);
+      }
       if (refetchSummary) refetchSummary();
       if (refetchTeamData) refetchTeamData();
     } catch (err) {
-      toast.error(err.data?.message || 'Check-in failed');
+      if (err.data?.attendance || err.data?.todayLog) {
+        setCheckedInTodayRecord(err.data.attendance || err.data.todayLog);
+        toast.info(err.data?.message || 'Attendance already marked for today');
+      } else {
+        toast.error(err.data?.message || 'Check-in failed');
+      }
+      if (refetchSummary) refetchSummary();
     }
   };
 
@@ -320,13 +466,24 @@ const AttendancePage = () => {
     try {
       const res = await checkOut().unwrap();
       toast.success(res.message || 'Checked out successfully!');
+      if (res.attendance || res.todayLog) {
+        setCheckedInTodayRecord(res.attendance || res.todayLog);
+      }
+      if (refetchSummary) refetchSummary();
+      if (refetchTeamData) refetchTeamData();
     } catch (err) {
-      toast.error(err.data?.message || 'Check-out failed');
+      if (err.data?.attendance || err.data?.todayLog) {
+        setCheckedInTodayRecord(err.data.attendance || err.data.todayLog);
+        toast.info(err.data?.message || 'Check-out already completed');
+      } else {
+        toast.error(err.data?.message || 'Check-out failed');
+      }
+      if (refetchSummary) refetchSummary();
     }
-  }, [checkOut]);
+  }, [checkOut, refetchSummary, refetchTeamData]);
 
-  // ── Auto-checkout timer (8 hours from check-in) ───────────────────────────
-  const AUTO_CHECKOUT_MS = 8 * 60 * 60 * 1000;
+  // ── Auto-checkout timer (9 hours from check-in) ───────────────────────────
+  const AUTO_CHECKOUT_MS = 9 * 60 * 60 * 1000;
   const WARN_BEFORE_MS   = 15 * 60 * 1000;
   const [extensionMs, setExtensionMs]             = useState(0);
   const [timeLeft, setTimeLeft]                   = useState(null);
@@ -342,7 +499,8 @@ const AttendancePage = () => {
     }
     const checkInTime = new Date(todayLog.checkIn).getTime();
     const tick = () => {
-      const remaining = (checkInTime + AUTO_CHECKOUT_MS + extensionMs) - Date.now();
+      const nowMs = Date.now() + serverOffset;
+      const remaining = (checkInTime + AUTO_CHECKOUT_MS + extensionMs) - nowMs;
       setTimeLeft(remaining);
       if (remaining <= WARN_BEFORE_MS && remaining > 0) setShowExtendWarning(true);
       if (remaining <= 0) {
@@ -354,7 +512,7 @@ const AttendancePage = () => {
     tick();
     intervalRef.current = setInterval(tick, 1000);
     return () => clearInterval(intervalRef.current);
-  }, [todayLog?.checkIn, todayLog?.checkOut, extensionMs, handleCheckOut]);
+  }, [todayLog?.checkIn, todayLog?.checkOut, extensionMs, serverOffset, handleCheckOut]);
 
   const handleExtend = (extraMinutes) => {
     setExtensionMs(prev => prev + extraMinutes * 60 * 1000);
@@ -419,21 +577,6 @@ const AttendancePage = () => {
     calendarDays.push(day);
   }
 
-  const formatTime = (timeStr) => {
-    if (!timeStr) return '-';
-    return new Date(timeStr).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  };
-
-  const calculateDuration = (checkInTime, checkOutTime) => {
-    if (!checkInTime || !checkOutTime) return '-';
-    const diffMs = new Date(checkOutTime) - new Date(checkInTime);
-    if (diffMs < 0) return '-';
-    const totalMins = Math.floor(diffMs / (1000 * 60));
-    const hrs = Math.floor(totalMins / 60);
-    const mins = totalMins % 60;
-    return `${hrs} hrs ${mins} mins`;
-  };
-
   const getDayStatus = (day) => {
     if (!day) return null;
     const dateStr = `${currentYear}-${String(currentMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
@@ -444,11 +587,14 @@ const AttendancePage = () => {
       return { type: 'holiday', label: `Holiday: ${holiday.name}`, color: '#c084fc', typeCode: holiday.type };
     }
 
-    // 2. Check attendance logs
+    // 2. Check attendance logs (If checked in on Sunday, record and show attendance!)
     const log = logs.find(l => l.date === dateStr);
+    const checkDate = new Date(currentYear, currentMonth - 1, day);
+    const isSunday = checkDate.getDay() === 0;
+
     if (log) {
       const duration = log.checkOut ? calculateDuration(log.checkIn, log.checkOut) : 'Active';
-      if (log.status === 'present') return { type: 'present', label: `Present (${formatTime(log.checkIn)})`, color: 'var(--success)', duration };
+      if (log.status === 'present') return { type: 'present', label: isSunday ? `Sunday Duty (${formatTime(log.checkIn)})` : `Present (${formatTime(log.checkIn)})`, color: 'var(--success)', duration };
       if (log.status === 'late') return { type: 'late', label: `Late Arrival (${formatTime(log.checkIn)})`, color: '#f59e0b', duration };
       if (log.status === 'on_leave') return { type: 'leave', label: 'On Leave', color: '#38bdf8' };
       if (log.status === 'half_day') return { type: 'half_day', label: 'Half Day Leave', color: '#e0f2fe' };
@@ -466,8 +612,12 @@ const AttendancePage = () => {
       return { type: statusType, label: statusLabel, color: statusColor };
     }
 
-    // 4. Future dates or weekends
-    const checkDate = new Date(currentYear, currentMonth - 1, day);
+    // 4. Sundays are default Leave / Weekly Off unless checked in
+    if (isSunday) {
+      return { type: 'sunday', label: 'Sunday (Off)', color: '#a5b4fc', bg: 'rgba(99, 102, 241, 0.08)' };
+    }
+
+    // 5. Future dates or Saturdays
     const today = new Date();
     today.setHours(0,0,0,0);
 
@@ -476,8 +626,8 @@ const AttendancePage = () => {
     }
 
     const dayOfWeek = checkDate.getDay();
-    if (dayOfWeek === 0 || dayOfWeek === 6) {
-      return { type: 'weekend', label: 'Weekend', color: 'var(--bg-secondary)' };
+    if (dayOfWeek === 6) {
+      return { type: 'weekend', label: 'Saturday', color: 'var(--bg-secondary)' };
     }
 
     return { type: 'absent', label: 'Absent / No Record', color: 'var(--danger)' };
@@ -499,6 +649,11 @@ const AttendancePage = () => {
               <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
                 <div style={{ background: 'var(--bg-secondary)', padding: '6px 12px', borderRadius: 6, fontSize: '0.78rem', color: 'var(--accent)', fontWeight: 700, border: '1px solid var(--border)' }}>
                   ⏰ Office Shift: 09:30 AM - 06:30 PM
+                </div>
+                <div style={{ background: 'var(--bg-secondary)', padding: '6px 12px', borderRadius: 6, fontSize: '0.78rem', color: 'var(--text-primary)', fontWeight: 700, border: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981', display: 'inline-block', boxShadow: '0 0 6px #10b981' }} />
+                  <span>Live IST: </span>
+                  <span style={{ fontFamily: 'monospace', color: 'var(--accent)', fontSize: '0.82rem' }}>{liveTimeString}</span>
                 </div>
                 {!todayLog && (
                   <span className={`badge ${isPastShiftStart ? 'badge-warning' : 'badge-success'}`} style={{ fontSize: '0.7rem', padding: '4px 8px', textTransform: 'uppercase', fontWeight: 700 }}>
@@ -538,6 +693,58 @@ const AttendancePage = () => {
                         <span style={{ color: 'var(--text-secondary)' }}>Work Duration:</span>
                         <strong style={{ color: 'var(--accent)' }}>{calculateDuration(todayLog.checkIn, todayLog.checkOut)}</strong>
                       </div>
+
+                      {/* Extended Shift Active Banner (if checkout is set into the future) */}
+                      {new Date(todayLog.checkOut).getTime() > (Date.now() + serverOffset) && (
+                        <div style={{
+                          marginTop: 8,
+                          padding: '10px 12px',
+                          borderRadius: 8,
+                          background: 'rgba(16, 185, 129, 0.08)',
+                          border: '1px solid rgba(16, 185, 129, 0.25)',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center'
+                        }}>
+                          <div>
+                            <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#10b981' }}>
+                              🚀 Extended Shift Active
+                            </div>
+                            <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                              Ends at {formatTime(todayLog.checkOut)}
+                            </div>
+                          </div>
+                          <button
+                            className="btn btn-xs btn-outline-danger"
+                            onClick={handleCheckOut}
+                            title="End shift now at current time"
+                          >
+                            End Shift Now
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Extend Shift / Add Hours Button */}
+                      <button 
+                        className="btn btn-outline" 
+                        onClick={() => setShowExtendModal(true)} 
+                        style={{ 
+                          width: '100%', 
+                          marginTop: 10, 
+                          display: 'flex', 
+                          alignItems: 'center', 
+                          justifyContent: 'center', 
+                          gap: 8, 
+                          borderColor: 'rgba(99, 102, 241, 0.4)', 
+                          color: '#818cf8', 
+                          background: 'rgba(99, 102, 241, 0.08)',
+                          fontWeight: 700,
+                          padding: '10px 14px',
+                          borderRadius: 8
+                        }}
+                      >
+                        <RiTimeLine style={{ fontSize: '1.1rem' }} /> Extend Shift / Add Hours
+                      </button>
                     </>
                   ) : (
                     <>
@@ -589,7 +796,27 @@ const AttendancePage = () => {
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {isPastShiftStart && (
+                  {user?.attendanceRequired === false && (
+                    <div style={{
+                      padding: '10px 14px',
+                      borderRadius: 8,
+                      background: 'rgba(99, 102, 241, 0.1)',
+                      border: '1px solid rgba(99, 102, 241, 0.3)',
+                      fontSize: '0.8rem',
+                      color: '#a5b4fc',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontWeight: 600
+                    }}>
+                      <span style={{ fontSize: '1.1rem' }}>⚪</span>
+                      <div>
+                        <strong>Attendance Not Required:</strong>
+                        <div style={{ fontSize: '0.74rem', opacity: 0.9, fontWeight: 400 }}>You are exempt from daily attendance check-ins, reminders, and metrics.</div>
+                      </div>
+                    </div>
+                  )}
+                  {isPastShiftStart && user?.attendanceRequired !== false && (
                     <div style={{
                       padding: '10px 14px',
                       borderRadius: 8,
@@ -651,25 +878,57 @@ const AttendancePage = () => {
             {loadingSummary ? (
               <div style={{ display: 'flex', justifyContent: 'center', padding: '24px', flexGrow: 1 }}><div className="spinner" /></div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
-                <div style={{ background: 'var(--bg-secondary)', padding: '10px 6px', borderRadius: 8, textAlign: 'center', border: '1px solid var(--border)' }}>
-                  <span style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--success)', display: 'block' }}>
-                    {logs.filter(l => l.status === 'present').length}
-                  </span>
-                  <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block' }}>Present</span>
+              <div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
+                  <div style={{ background: 'var(--bg-secondary)', padding: '10px 4px', borderRadius: 8, textAlign: 'center', border: '1px solid var(--border)' }}>
+                    <span style={{ fontSize: '1.3rem', fontWeight: 800, color: 'var(--success)', display: 'block' }}>
+                      {logs.filter(l => l.status === 'present').length}
+                    </span>
+                    <span style={{ fontSize: '0.65rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block' }}>Present</span>
+                  </div>
+                  <div style={{ background: 'var(--bg-secondary)', padding: '10px 4px', borderRadius: 8, textAlign: 'center', border: '1px solid var(--border)' }}>
+                    <span style={{ fontSize: '1.3rem', fontWeight: 800, color: '#f59e0b', display: 'block' }}>
+                      {logs.filter(l => l.status === 'late').length}
+                    </span>
+                    <span style={{ fontSize: '0.65rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block' }}>Late Total</span>
+                  </div>
+                  <div style={{ background: 'var(--bg-secondary)', padding: '10px 4px', borderRadius: 8, textAlign: 'center', border: '1px solid var(--border)' }}>
+                    <span style={{ fontSize: '1.3rem', fontWeight: 800, color: (summaryData?.criticalLateCount || 0) >= 5 ? 'var(--danger)' : '#fb923c', display: 'block' }}>
+                      {summaryData?.criticalLateCount || 0}
+                    </span>
+                    <span style={{ fontSize: '0.65rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block' }}>Late &gt;9:45</span>
+                    {(summaryData?.latePenaltyUnits || 0) > 0 && (
+                      <span className="badge badge-danger" style={{ fontSize: '0.55rem', padding: '1px 3px', fontWeight: 700, marginTop: 2, display: 'inline-block' }}>
+                        -{summaryData.latePenaltyUnits} Lv
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ background: 'var(--bg-secondary)', padding: '10px 4px', borderRadius: 8, textAlign: 'center', border: '1px solid var(--border)' }}>
+                    <span style={{ fontSize: '1.3rem', fontWeight: 800, color: '#38bdf8', display: 'block' }}>
+                      {logs.filter(l => l.status === 'on_leave' || l.status === 'half_day').length}
+                    </span>
+                    <span style={{ fontSize: '0.65rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block' }}>Leave</span>
+                  </div>
                 </div>
-                <div style={{ background: 'var(--bg-secondary)', padding: '10px 6px', borderRadius: 8, textAlign: 'center', border: '1px solid var(--border)' }}>
-                  <span style={{ fontSize: '1.4rem', fontWeight: 800, color: '#f59e0b', display: 'block' }}>
-                    {logs.filter(l => l.status === 'late').length}
-                  </span>
-                  <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block' }}>Late</span>
-                </div>
-                <div style={{ background: 'var(--bg-secondary)', padding: '10px 6px', borderRadius: 8, textAlign: 'center', border: '1px solid var(--border)' }}>
-                  <span style={{ fontSize: '1.4rem', fontWeight: 800, color: '#38bdf8', display: 'block' }}>
-                    {logs.filter(l => l.status === 'on_leave' || l.status === 'half_day').length}
-                  </span>
-                  <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block' }}>Leave</span>
-                </div>
+
+                {summaryData?.criticalLateCount > 0 && (
+                  <div style={{
+                    marginTop: 10,
+                    padding: '8px 12px',
+                    borderRadius: 6,
+                    fontSize: '0.72rem',
+                    background: (summaryData?.criticalLateCount || 0) >= 5 ? 'rgba(239, 68, 68, 0.08)' : 'rgba(245, 158, 11, 0.08)',
+                    border: `1px solid ${(summaryData?.criticalLateCount || 0) >= 5 ? 'rgba(239, 68, 68, 0.25)' : 'rgba(245, 158, 11, 0.25)'}`,
+                    color: (summaryData?.criticalLateCount || 0) >= 5 ? '#f87171' : '#f59e0b',
+                    lineHeight: 1.4
+                  }}>
+                    {(summaryData?.criticalLateCount || 0) >= 5 ? (
+                      <>⚠️ <strong>Late Penalty Active:</strong> You have {summaryData.criticalLateCount} days late (&gt;09:45 AM). {summaryData.latePenaltyUnits} free leave(s) deducted this month.</>
+                    ) : (
+                      <>⏰ <strong>Late Notice (&gt;09:45 AM):</strong> {summaryData.criticalLateCount}/5 days accumulated before 1 free leave deduction.</>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -679,12 +938,12 @@ const AttendancePage = () => {
         {/* Tab Selection */}
         <div className="tab-scroll-container" style={{ borderBottom: '1px solid var(--border)', gap: 8, paddingBottom: 6 }}>
           {[
-            { id: 'my-attendance', label: 'My Attendance Calendar', show: true },
-            { id: 'my-regularizations', label: 'My Correction Requests', show: true },
-            { id: 'team-regularizations', label: `Correction Approvals ${teamRegs.filter(r => r.status === 'pending').length > 0 ? `(${teamRegs.filter(r => r.status === 'pending').length})` : ''}`, show: canAccessTeam },
-            { id: 'payroll-summary', label: 'Monthly Payroll & Deductions', show: canAccessTeam },
-            { id: 'team-attendance', label: 'Team Daily Logs', show: canAccessTeam },
-            { id: 'admin-holidays', label: 'Holidays Configuration', show: isAdmin }
+            { id: 'my-attendance', label: 'My Attendance Calendar', show: canSeeCalendar },
+            { id: 'my-regularizations', label: 'My Correction Requests', show: canSeeMyCorrections },
+            { id: 'team-regularizations', label: `Correction Approvals ${teamRegs.filter(r => r.status === 'pending').length > 0 ? `(${teamRegs.filter(r => r.status === 'pending').length})` : ''}`, show: canSeeCorrectionApprovals },
+            { id: 'payroll-summary', label: 'Monthly Payroll & Deductions', show: canSeePayroll },
+            { id: 'team-attendance', label: 'Team Daily Logs', show: canSeeTeamLogs },
+            { id: 'admin-holidays', label: 'Holidays Configuration', show: canSeeHolidays }
           ].filter(tab => tab.show).map(tab => (
             <button
               key={tab.id}
@@ -708,7 +967,7 @@ const AttendancePage = () => {
         </div>
 
         {/* Calendar View Tab */}
-        {activeTab === 'my-attendance' && (
+        {activeTab === 'my-attendance' && canSeeCalendar && (
           <div className="card" style={{ padding: 24 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
               <h3 style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--text-primary)' }}>
@@ -749,6 +1008,7 @@ const AttendancePage = () => {
                     
                     const status = getDayStatus(day);
                     const isHoliday = status?.type === 'holiday';
+                    const isSunday = status?.type === 'sunday';
                     const isWeekend = status?.type === 'weekend';
                     const isPresent = status?.type === 'present' || status?.type === 'late';
                     
@@ -759,7 +1019,7 @@ const AttendancePage = () => {
                           minHeight: 80,
                           borderRadius: 8,
                           border: '1px solid var(--border)',
-                          background: isHoliday ? 'rgba(192, 132, 252, 0.08)' : isWeekend ? 'var(--bg-secondary)' : 'var(--bg-card)',
+                          background: isHoliday ? 'rgba(192, 132, 252, 0.08)' : isSunday ? 'rgba(99, 102, 241, 0.08)' : isWeekend ? 'var(--bg-secondary)' : 'var(--bg-card)',
                           padding: 8,
                           display: 'flex',
                           flexDirection: 'column',
@@ -777,7 +1037,7 @@ const AttendancePage = () => {
                                 fontSize: '0.62rem', 
                                 fontWeight: 700, 
                                 color: status.color, 
-                                background: isHoliday ? 'rgba(192, 132, 252, 0.12)' : isPresent ? 'rgba(16, 185, 129, 0.12)' : status.type === 'half_day' ? 'rgba(56, 189, 248, 0.12)' : 'rgba(239, 68, 68, 0.12)',
+                                background: isHoliday ? 'rgba(192, 132, 252, 0.12)' : isSunday ? 'rgba(99, 102, 241, 0.16)' : isPresent ? 'rgba(16, 185, 129, 0.12)' : status.type === 'half_day' ? 'rgba(56, 189, 248, 0.12)' : 'rgba(239, 68, 68, 0.12)',
                                 padding: '2px 4px',
                                 borderRadius: 4,
                                 maxWidth: '100%',
@@ -786,7 +1046,7 @@ const AttendancePage = () => {
                                 textOverflow: 'ellipsis'
                               }}
                             >
-                              {status.type === 'holiday' ? status.label.replace('Holiday: ', '') : status.type}
+                              {status.type === 'holiday' ? status.label.replace('Holiday: ', '') : isSunday ? 'Sunday (Off)' : status.type}
                             </span>
                             {status.duration && status.duration !== '-' && (
                               <span style={{ fontSize: '0.6rem', color: 'var(--text-muted)', fontWeight: 600 }}>
@@ -806,7 +1066,7 @@ const AttendancePage = () => {
         )}
 
         {/* Team Attendance Logs */}
-        {activeTab === 'team-attendance' && canAccessTeam && (
+        {activeTab === 'team-attendance' && canSeeTeamLogs && (
           <div className="card" style={{ padding: 24 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18, flexWrap: 'wrap', gap: 12 }}>
               <div>
@@ -1037,8 +1297,11 @@ const AttendancePage = () => {
                 <span className="badge" style={{ background: 'rgba(168, 85, 247, 0.12)', color: '#c084fc', fontSize: '0.72rem', padding: '3px 8px' }}>
                   Half Day: {filteredTeamAttendance.filter(m => m.log?.status === 'half_day').length}
                 </span>
+                <span className="badge" style={{ background: 'rgba(99, 102, 241, 0.12)', color: '#818cf8', fontSize: '0.72rem', padding: '3px 8px' }}>
+                  Sunday (Off): {filteredTeamAttendance.filter(m => m.log?.status === 'weekly_off' || (m.isSunday && !m.log?.checkIn)).length}
+                </span>
                 <span className="badge" style={{ background: 'rgba(239, 68, 68, 0.12)', color: 'var(--danger)', fontSize: '0.72rem', padding: '3px 8px' }}>
-                  Absent / Leave: {filteredTeamAttendance.filter(m => !m.log || m.log?.status === 'absent' || m.log?.status === 'on_leave').length}
+                  Absent: {filteredTeamAttendance.filter(m => (!m.log || m.log?.status === 'absent') && m.log?.status !== 'weekly_off' && !(m.isSunday && !m.log?.checkIn)).length}
                 </span>
               </div>
             </div>
@@ -1065,25 +1328,29 @@ const AttendancePage = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredTeamAttendance.map(member => (
-                      <tr key={member.id}>
+                    {filteredTeamAttendance.map((member, idx) => (
+                      <tr key={member.id || member._id || member.email || `team-member-${idx}`}>
                         {isMultiDay && (
                           <td style={{ fontWeight: 700, color: 'var(--accent)', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
                             📅 {member.date || member.log?.date || startDate}
                           </td>
                         )}
-                        <td style={{ fontWeight: 700 }}>{member.name}</td>
-                        <td>{member.department}</td>
-                        <td>{member.role}</td>
+                        <td style={{ fontWeight: 700 }}>{member.name || '-'}</td>
+                        <td>{member.department || 'Unassigned'}</td>
+                        <td>{member.role || 'User'}</td>
                         <td>{member.log?.checkIn ? formatTime(member.log.checkIn) : '-'}</td>
                         <td>{member.log?.checkOut ? formatTime(member.log.checkOut) : '-'}</td>
                         <td style={{ fontWeight: 600, color: member.log?.checkOut ? 'var(--accent)' : 'var(--text-muted)' }}>
-                          {calculateDuration(member.log?.checkIn, member.log?.checkOut)}
+                          {member.log?.checkIn && !member.log?.checkOut ? '🟢 Active' : calculateDuration(member.log?.checkIn, member.log?.checkOut)}
                         </td>
                         <td>
-                          {member.log ? (
+                          {member.log?.status === 'weekly_off' || (member.isSunday && !member.log?.checkIn) ? (
+                            <span className="badge" style={{ background: 'rgba(99, 102, 241, 0.15)', color: '#a5b4fc', border: '1px solid rgba(99, 102, 241, 0.3)', textTransform: 'uppercase' }}>
+                              SUNDAY (OFF)
+                            </span>
+                          ) : member.log ? (
                             <span className={`badge ${member.log.status === 'present' ? 'badge-success' : member.log.status === 'late' ? 'badge-warning' : member.log.status === 'half_day' ? 'badge-info' : member.log.status === 'on_leave' ? 'badge-primary' : 'badge-danger'}`} style={{ textTransform: 'uppercase' }}>
-                              {member.log.status === 'on_leave' ? 'ON LEAVE' : member.log.status}
+                              {member.log.status === 'on_leave' ? 'ON LEAVE' : (member.isSunday && member.log.checkIn ? 'SUNDAY DUTY' : (member.log.status || 'present'))}
                             </span>
                           ) : (
                             <span className="badge badge-danger">ABSENT</span>
@@ -1103,8 +1370,8 @@ const AttendancePage = () => {
           </div>
         )}
 
-        {/* Holidays Config (Admins only) */}
-        {activeTab === 'admin-holidays' && isAdmin && (
+        {/* Holidays Config */}
+        {activeTab === 'admin-holidays' && canSeeHolidays && (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20 }}>
             {/* Create Holiday form */}
             <div className="card" style={{ padding: 24, height: 'fit-content' }}>
@@ -1143,7 +1410,7 @@ const AttendancePage = () => {
                 <div style={{ textAlign: 'center', padding: '20px', color: 'var(--text-secondary)' }}>No office holidays created yet.</div>
               ) : (
                 <div className="table-wrapper">
-                  <table className="table">
+                  <table className="table table-sticky-actions">
                     <thead>
                       <tr>
                         <th>Date</th>
@@ -1163,7 +1430,7 @@ const AttendancePage = () => {
                             </span>
                           </td>
                           <td>
-                            <button className="btn btn-outline btn-xs" onClick={() => handleDeleteHoliday(hol.id)} style={{ color: 'var(--danger)' }}>
+                            <button className="btn btn-icon btn-sm" onClick={() => handleDeleteHoliday(hol.id)} style={{ color: 'var(--danger)' }} title="Delete Holiday">
                               <RiDeleteBin7Line />
                             </button>
                           </td>
@@ -1178,7 +1445,7 @@ const AttendancePage = () => {
         )}
 
         {/* My Correction Requests Tab */}
-        {activeTab === 'my-regularizations' && (
+        {activeTab === 'my-regularizations' && canSeeMyCorrections && (
           <div className="card" style={{ padding: '20px 18px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16, flexWrap: 'wrap', gap: 12 }}>
               <div style={{ flex: '1 1 200px', minWidth: 0 }}>
@@ -1214,9 +1481,9 @@ const AttendancePage = () => {
                       <tr key={reg.id}>
                         <td style={{ fontWeight: 700 }}>{reg.date}</td>
                         <td style={{ fontSize: '0.8rem' }}>
-                          {reg.checkIn ? new Date(reg.checkIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '09:30 AM'}
+                          {reg.checkIn ? formatTime(reg.checkIn) : '09:30 AM'}
                           {' — '}
-                          {reg.checkOut ? new Date(reg.checkOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '06:30 PM'}
+                          {reg.checkOut ? formatTime(reg.checkOut) : '06:30 PM'}
                         </td>
                         <td style={{ fontSize: '0.85rem' }}>{reg.reason}</td>
                         <td>
@@ -1245,8 +1512,8 @@ const AttendancePage = () => {
           </div>
         )}
 
-        {/* Team Correction Approvals Tab (Mapped Manager & Admin only) */}
-        {activeTab === 'team-regularizations' && (isAdmin || hasTeamAccess) && (
+        {/* Team Correction Approvals Tab */}
+        {activeTab === 'team-regularizations' && canSeeCorrectionApprovals && (
           <div className="card" style={{ padding: 24 }}>
             <div style={{ marginBottom: 16 }}>
               <h3 style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--text-primary)' }}>Team Attendance Correction Approvals</h3>
@@ -1263,7 +1530,7 @@ const AttendancePage = () => {
               </div>
             ) : (
               <div className="table-wrapper">
-                <table className="table">
+                <table className="table table-sticky-actions">
                   <thead>
                     <tr>
                       <th>Employee</th>
@@ -1290,9 +1557,9 @@ const AttendancePage = () => {
                         </td>
                         <td style={{ fontWeight: 700 }}>{reg.date}</td>
                         <td style={{ fontSize: '0.8rem' }}>
-                          {reg.checkIn ? new Date(reg.checkIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '09:30 AM'}
+                          {reg.checkIn ? formatTime(reg.checkIn) : '09:30 AM'}
                           {' — '}
-                          {reg.checkOut ? new Date(reg.checkOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '06:30 PM'}
+                          {reg.checkOut ? formatTime(reg.checkOut) : '06:30 PM'}
                         </td>
                         <td style={{ fontSize: '0.85rem' }}>{reg.reason}</td>
                         <td>
@@ -1332,7 +1599,7 @@ const AttendancePage = () => {
         )}
 
         {/* Monthly Payroll & Deductions Summary Tab */}
-        {activeTab === 'payroll-summary' && (isAdmin || hasTeamAccess) && (
+        {activeTab === 'payroll-summary' && canSeePayroll && (
           <div className="card" style={{ padding: 24 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
               <div>
@@ -1396,6 +1663,7 @@ const AttendancePage = () => {
                       <th>Base Salary</th>
                       <th>Present</th>
                       <th>Free Leave (Paid)</th>
+                      <th>Late (&gt; 09:45 AM)</th>
                       <th>Absent Days</th>
                       <th>Excess Leave (LOP)</th>
                       <th>Total Deduction</th>
@@ -1417,14 +1685,26 @@ const AttendancePage = () => {
                           )}
                         </td>
                         <td>
-                          <strong style={{ color: 'var(--text-primary)' }}>₹{emp.baseSalary.toLocaleString()}</strong>
-                          <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>₹{emp.perDaySalary}/day</div>
+                          <strong style={{ color: 'var(--text-primary)' }}>₹{(emp.baseSalary || 0).toLocaleString()}</strong>
+                          <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>₹{emp.perDaySalary || 0}/day</div>
                         </td>
                         <td>
-                          <span style={{ fontWeight: 700, color: 'var(--success)' }}>{emp.presentDays} d</span>
+                          <span style={{ fontWeight: 700, color: 'var(--success)' }}>{emp.presentDays || 0} d</span>
                         </td>
                         <td>
-                          <span style={{ fontWeight: 700, color: '#38bdf8' }}>{emp.paidLeaveDays} / {emp.monthlyQuota} d</span>
+                          <span style={{ fontWeight: 700, color: '#38bdf8' }}>{emp.paidLeaveDays || 0} / {emp.monthlyQuota || 0} d</span>
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 700, color: emp.criticalLateDays >= 5 ? '#f59e0b' : 'var(--text-primary)' }}>
+                            {emp.criticalLateDays || 0} d
+                          </div>
+                          {emp.latePenaltyUnits > 0 && (
+                            <div style={{ marginTop: 2 }}>
+                              <span className="badge badge-warning" style={{ fontSize: '0.65rem', padding: '2px 5px' }}>
+                                ⚠️ {emp.latePenaltyUnits}x Late Cut
+                              </span>
+                            </div>
+                          )}
                         </td>
                         <td>
                           {emp.absentDays > 0 ? (
@@ -1443,8 +1723,8 @@ const AttendancePage = () => {
                         <td>
                           {emp.totalDeductionAmount > 0 ? (
                             <div>
-                              <strong style={{ color: 'var(--danger)' }}>-₹{emp.totalDeductionAmount.toLocaleString()}</strong>
-                              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{emp.totalDeductionDays} day(s) cut</div>
+                              <strong style={{ color: 'var(--danger)' }}>-₹{(emp.totalDeductionAmount || 0).toLocaleString()}</strong>
+                              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{emp.totalDeductionDays || 0} day(s) cut</div>
                             </div>
                           ) : (
                             <span style={{ color: 'var(--success)', fontWeight: 700 }}>₹0</span>
@@ -1452,7 +1732,7 @@ const AttendancePage = () => {
                         </td>
                         <td>
                           <strong style={{ fontSize: '1rem', color: '#10b981' }}>
-                            ₹{emp.netPayableSalary.toLocaleString()}
+                            ₹{(emp.netPayableSalary || 0).toLocaleString()}
                           </strong>
                         </td>
                       </tr>
@@ -1541,6 +1821,111 @@ const AttendancePage = () => {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* Extend Shift Modal */}
+        {showExtendModal && (
+          <div className="modal-overlay">
+            <div className="modal" style={{ maxWidth: 450 }}>
+              <div className="modal-header">
+                <h3 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <RiTimeLine style={{ color: 'var(--accent)' }} /> Extend Shift / Add Hours
+                </h3>
+                <button className="btn btn-icon" onClick={() => setShowExtendModal(false)}>✕</button>
+              </div>
+              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div style={{
+                  padding: '10px 14px',
+                  borderRadius: 8,
+                  background: 'rgba(99, 102, 241, 0.08)',
+                  border: '1px solid rgba(99, 102, 241, 0.25)',
+                  fontSize: '0.8rem',
+                  color: 'var(--text-secondary)'
+                }}>
+                  💡 Select how many additional / overtime hours to add to today's shift. The extended hours will automatically be credited to today's total work duration.
+                </div>
+
+                <div>
+                  <label className="form-label" style={{ fontWeight: 700, fontSize: '0.82rem', marginBottom: 8, display: 'block' }}>
+                    Quick Select Extension Hours
+                  </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+                    {[1, 1.5, 2, 3].map(h => (
+                      <button
+                        key={h}
+                        type="button"
+                        className={`btn ${extendHours === h ? 'btn-primary' : 'btn-outline'}`}
+                        onClick={() => setExtendHours(h)}
+                        style={{ padding: '8px 0', fontSize: '0.82rem', fontWeight: 700 }}
+                      >
+                        +{h} {h === 1 ? 'Hr' : 'Hrs'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="form-label" style={{ fontWeight: 700, fontSize: '0.82rem' }}>
+                    Or Custom Hours
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.5"
+                      max="12"
+                      className="form-control"
+                      value={extendHours}
+                      onChange={e => setExtendHours(parseFloat(e.target.value) || '')}
+                      placeholder="e.g. 2"
+                      required
+                    />
+                    <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Hour(s)</span>
+                  </div>
+                </div>
+
+                {todayLog && (
+                  <div style={{
+                    fontSize: '0.78rem',
+                    padding: '10px 12px',
+                    borderRadius: 6,
+                    background: 'var(--bg-secondary)',
+                    border: '1px solid var(--border)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>Current Check-out:</span>
+                      <strong>{todayLog.checkOut ? formatTime(todayLog.checkOut) : 'Active'}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>New Extended Check-out:</span>
+                      <strong style={{ color: 'var(--accent)' }}>
+                        {todayLog.checkOut 
+                          ? formatTime(new Date(new Date(todayLog.checkOut).getTime() + (Number(extendHours || 0) * 3600000)))
+                          : formatTime(new Date(Date.now() + (Number(extendHours || 0) * 3600000)))}
+                      </strong>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="modal-footer">
+                <button type="button" className="btn btn-outline" onClick={() => setShowExtendModal(false)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={extendingSession || !extendHours || extendHours <= 0}
+                  onClick={handleExtendSubmit}
+                >
+                  {extendingSession ? 'Extending...' : `Confirm +${extendHours || 0} Hr Extension`}
+                </button>
+              </div>
             </div>
           </div>
         )}

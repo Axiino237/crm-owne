@@ -1,7 +1,26 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { useEffect } from 'react';
 import { Toaster } from 'react-hot-toast';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import ProtectedRoute from './routes/ProtectedRoute';
+import ErrorBoundary from './components/ErrorBoundary';
+
+// Listens for push notification clicks from Service Worker and redirects inside React Router
+const ServiceWorkerNavigationListener = () => {
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handleMessage = (event) => {
+      if (event.data?.type === 'NAVIGATE_TO' && event.data?.url) {
+        console.log('🔔 [SW Navigation]:', event.data.url);
+        navigate(event.data.url);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', handleMessage);
+  }, [navigate]);
+  return null;
+};
 
 // Smart redirect to user's first authorized route
 const HomeRedirect = () => {
@@ -33,6 +52,7 @@ import HierarchyPage from './pages/orgs/HierarchyPage';
 import OrgOverviewPage from './pages/orgs/OrgOverviewPage';
 import TeamMonitorPage from './pages/orgs/TeamMonitorPage';
 import LeadsPage from './pages/leads/LeadsPage';
+import LeadFieldsPage from './pages/leads/LeadFieldsPage';
 import QuotationPage from './pages/quotations/QuotationPage';
 import Unauthorized from './pages/Unauthorized';
 import ClosedSalesPage from './pages/leads/ClosedSalesPage';
@@ -47,11 +67,13 @@ import ChatPage from './pages/chat/ChatPage';
 import ChatSettingsPage from './pages/chat/ChatSettingsPage';
 import ProfilePage from './pages/ProfilePage';
 import StaffSummaryPage from './pages/hr/StaffSummaryPage';
+import LeaderboardPage from './pages/LeaderboardPage';
 
 const App = () => {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <ServiceWorkerNavigationListener />
         <Toaster
           position="top-right"
           toastOptions={{
@@ -69,7 +91,8 @@ const App = () => {
           }}
         />
 
-        <Routes>
+        <ErrorBoundary>
+          <Routes>
           {/* Public Routes */}
           <Route path="/login" element={<LoginPage />} />
           <Route path="/unauthorized" element={<Unauthorized />} />
@@ -167,6 +190,14 @@ const App = () => {
             </ProtectedRoute>
           } />
 
+          {/* Lead Dynamic Fields Studio - Dedicated Route */}
+          <Route path="/lead-fields" element={
+            <ProtectedRoute module="leads" screen="lead-fields" action="canView">
+              <LeadFieldsPage />
+            </ProtectedRoute>
+          } />
+          <Route path="/leads/fields" element={<Navigate to="/lead-fields" replace />} />
+
           {/* Quotation */}
           <Route path="/quotation" element={
             <ProtectedRoute module="quotations" screen="quotations-list" action="canView">
@@ -178,6 +209,13 @@ const App = () => {
           <Route path="/performance" element={
             <ProtectedRoute module="performance" screen="performance-view" action="canView">
               <PerformancePage />
+            </ProtectedRoute>
+          } />
+
+          {/* Sales Leaderboard */}
+          <Route path="/leaderboard" element={
+            <ProtectedRoute module="performance" screen="leaderboard-view" action="canView">
+              <LeaderboardPage />
             </ProtectedRoute>
           } />
 
@@ -254,6 +292,7 @@ const App = () => {
           {/* 404 */}
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
+      </ErrorBoundary>
       </BrowserRouter>
     </AuthProvider>
   );

@@ -434,7 +434,7 @@ const DesignPage = () => {
             </div>
           ) : (
             <div className="table-wrapper">
-              <table className="table">
+              <table className="table table-sticky-actions">
                 <thead>
                   <tr>
                     <th>Company</th>
@@ -546,10 +546,10 @@ const DesignPage = () => {
                             {new Date(order.createdAt).toLocaleDateString('en-IN')}
                           </span>
                         </td>
-                        <td style={{ textAlign: 'right' }}>
-                          <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center' }}>
+                        <td style={{ textAlign: 'center' }}>
+                          <div className="flex gap-2" style={{ justifyContent: 'center', alignItems: 'center' }}>
                             {/* View Details */}
-                            <button className="btn btn-sm btn-outline" onClick={() => setViewOrder(order)} title="View Details" id={`view-design-${order.id}`}>
+                            <button className="btn btn-icon btn-sm" onClick={() => setViewOrder(order)} title="View Details" id={`view-design-${order.id}`}>
                               <RiEyeLine />
                             </button>
 
@@ -558,9 +558,9 @@ const DesignPage = () => {
                               <a
                                 href={downloadUrl}
                                 download={order.requirementDocName || 'requirement-document'}
-                                className="btn btn-sm btn-outline"
+                                className="btn btn-icon btn-sm"
                                 title={`Download Requirement Doc (${order.requirementDocName || docInfo.type})`}
-                                style={{ display: 'flex', alignItems: 'center', color: '#10b981', borderColor: 'rgba(16,185,129,0.4)', background: 'rgba(16,185,129,0.1)' }}
+                                style={{ display: 'inline-flex', color: '#10b981' }}
                               >
                                 <RiFileTextLine />
                               </a>
@@ -569,15 +569,11 @@ const DesignPage = () => {
                             {/* Upload / Replace Requirement Document Button */}
                             {canEdit && (
                               <button
-                                className="btn btn-sm btn-outline"
+                                className="btn btn-icon btn-sm"
                                 onClick={() => setUploadDocOrder(order)}
                                 title={hasDoc ? "Replace Requirement Document" : "Upload Requirement Document (PDF, Excel, CSV, Doc)"}
                                 style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  color: hasDoc ? 'var(--text-secondary)' : '#f59e0b',
-                                  borderColor: hasDoc ? 'var(--border)' : 'rgba(245,158,11,0.5)',
-                                  background: hasDoc ? 'transparent' : 'rgba(245,158,11,0.12)'
+                                  color: hasDoc ? 'var(--text-secondary)' : '#f59e0b'
                                 }}
                               >
                                 <RiUploadCloud2Line />
@@ -585,7 +581,7 @@ const DesignPage = () => {
                             )}
 
                             {canDelete && (
-                              <button className="btn btn-sm btn-danger" onClick={() => setConfirm({ open: true, order })} title="Delete" id={`delete-design-${order.id}`}>
+                              <button className="btn btn-icon btn-sm" style={{ color: 'var(--danger)' }} onClick={() => setConfirm({ open: true, order })} title="Delete" id={`delete-design-${order.id}`}>
                                 <RiDeleteBinLine />
                               </button>
                             )}

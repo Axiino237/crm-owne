@@ -44,9 +44,21 @@ const User = sequelize.define('User', {
     type: DataTypes.BOOLEAN,
     defaultValue: true
   },
+  attendanceRequired: {
+    type: DataTypes.BOOLEAN,
+    defaultValue: true
+  },
   isSuperAdmin: {
     type: DataTypes.BOOLEAN,
     defaultValue: false
+  },
+  companyAccess: {
+    type: DataTypes.STRING,
+    defaultValue: 'single'
+  },
+  companyIds: {
+    type: DataTypes.JSONB,
+    defaultValue: []
   },
   resetOTP: DataTypes.STRING,
   resetOTPExpiry: DataTypes.DATE,

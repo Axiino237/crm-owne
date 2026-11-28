@@ -2,13 +2,46 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import {
   RiDownloadLine, RiAddLine, RiDeleteBinLine, RiImageAddLine,
   RiCloseLine, RiFilePdf2Line, RiDragMove2Line, RiSaveLine,
-  RiPrinterLine, RiArrowUpLine, RiArrowDownLine
+  RiPrinterLine, RiArrowUpLine, RiArrowDownLine, RiRestartLine, RiCheckLine
 } from 'react-icons/ri';
 import AppLayout from '../../components/AppLayout';
 import { useAuth } from '../../context/AuthContext';
 import toast from 'react-hot-toast';
 import defaultLogoImg from '../../assets/qutation image.jpeg';
 
+const QUOTATION_STORAGE_KEY = 'crm_quotation_draft';
+
+// ── Default Quotation Line Items ─────────────────────────────────────────────
+const DEFAULT_ITEMS = [
+  { id: 1, description: 'Raised platform', qty: 1, unit: '23ft x 20ft - 460 sqft', rate: 34500, discount: 0 },
+  { id: 2, description: 'Pergolo flooring', qty: 1, unit: '23ft x 20ft - 460 sqft', rate: 55200, discount: 0 },
+  { id: 3, description: 'Backwall - Woodenply framing with flex finish', qty: 1, unit: '20ft x 8ft - 160 sqft', rate: 22400, discount: 0 },
+  { id: 4, description: 'Front & side fascia structure along with supporting structure', qty: 1, unit: '', rate: 48000, discount: 0 },
+  { id: 5, description: 'Double sided backlit posters on left & right side along with supporting structure', qty: 1, unit: '2.5ft x 4ft - 2 nos', rate: 40000, discount: 0 },
+  { id: 6, description: 'Double sided backlit posters on front side along with supporting structure', qty: 1, unit: '2.5ft x 4ft - 2 nos', rate: 20000, discount: 0 },
+  { id: 7, description: 'Backlit posters on backwall', qty: 1, unit: '2.5ft x 4ft - 2 nos', rate: 15000, discount: 0 },
+  { id: 8, description: 'Pelmet on backwall & sidewall with paint finish', qty: 1, unit: '', rate: 12000, discount: 0 },
+  { id: 9, description: 'LED Tv for 3 days', qty: 1, unit: '55 inches - 2nos', rate: 21000, discount: 0 },
+  { id: 10, description: 'Reception table with bar stool', qty: 1, unit: '', rate: 9500, discount: 0 },
+  { id: 11, description: 'Double Seater sofa with tpa', qty: 1, unit: '3 nos', rate: 18000, discount: 0 },
+  { id: 12, description: 'Round Table', qty: 1, unit: '2 nos', rate: 5850, discount: 0 },
+  { id: 13, description: 'Chair', qty: 1, unit: '8 nos', rate: 3600, discount: 0 },
+  { id: 14, description: 'Printing charges - Logos & posters', qty: 1, unit: '', rate: 22000, discount: 0 },
+  { id: 15, description: 'Electrical & lighting charges', qty: 1, unit: '', rate: 26000, discount: 0 },
+  { id: 16, description: 'Profile lightings', qty: 1, unit: '', rate: 14500, discount: 0 },
+  { id: 17, description: 'Transportation charges', qty: 1, unit: '', rate: 6000, discount: 0 }
+];
+
+// ── Read Saved Draft from localStorage ───────────────────────────────────────
+const getSavedDraft = () => {
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem(QUOTATION_STORAGE_KEY) : null;
+    if (raw) return JSON.parse(raw);
+  } catch (e) {
+    console.warn('[Quotation] Failed to load saved draft:', e);
+  }
+  return null;
+};
 
 // ── Predefined Plans ─────────────────────────────────────────────────────────
 const PRESET_PLANS = [
@@ -50,63 +83,67 @@ const QuotationPage = () => {
   const canExport = hasPermission('quotations', 'quotations-list', 'canCreate') ||
     hasPermission('quotations', 'quotation-export', 'canCreate');
 
-  // Company info — default logo pre-loaded from assets
-  const [logo, setLogo] = useState(defaultLogoImg);
+  // Load existing draft from localStorage
+  const savedDraft = useRef(getSavedDraft()).current;
 
-  const [companyName, setCompanyName] = useState('The First Step Solutions');
-  const [companyAddress, setCompanyAddress] = useState('Flat No. 27, 1st Street, Kothari Nagar,\nAnnai Sathya Nagar Main Road,\nRamapuram, Chennai 600089');
-  const [companyPhone, setCompanyPhone] = useState('+91 44 3153 6968, 9344983802');
-  const [companyEmail, setCompanyEmail] = useState('hello@thefirststepsolutions.com');
-  const [companyGST, setCompanyGST] = useState('33CBNPK3375G1ZJ');
-  const [companyWebsite, setCompanyWebsite] = useState('www.thefirststepsolutions.com');
+  // Company info
+  const [logo, setLogo] = useState(() => (savedDraft && savedDraft.logo !== undefined ? savedDraft.logo : defaultLogoImg));
+  const [companyName, setCompanyName] = useState(() => savedDraft?.companyName ?? 'The First Step Solutions');
+  const [companyAddress, setCompanyAddress] = useState(() => savedDraft?.companyAddress ?? 'Flat No. 27, 1st Street, Kothari Nagar,\nAnnai Sathya Nagar Main Road,\nRamapuram, Chennai 600089');
+  const [companyPhone, setCompanyPhone] = useState(() => savedDraft?.companyPhone ?? '+91 44 3153 6968, 9344983802');
+  const [companyEmail, setCompanyEmail] = useState(() => savedDraft?.companyEmail ?? 'hello@thefirststepsolutions.com');
+  const [companyGST, setCompanyGST] = useState(() => savedDraft?.companyGST ?? '33CBNPK3375G1ZJ');
+  const [companyWebsite, setCompanyWebsite] = useState(() => savedDraft?.companyWebsite ?? 'www.thefirststepsolutions.com');
 
-  // Pre-fill tenant / company details if available on logged-in user
+  // Pre-fill tenant / company details ONLY if there is no saved draft
   useEffect(() => {
-    if (user?.company?.name) {
-      setCompanyName(user.company.name);
-    } else if (user?.organization?.name) {
-      setCompanyName(user.organization.name);
+    if (!savedDraft) {
+      if (user?.company?.name) {
+        setCompanyName(user.company.name);
+      } else if (user?.organization?.name) {
+        setCompanyName(user.organization.name);
+      }
+      if (user?.company?.email || user?.organization?.email) {
+        setCompanyEmail(user.company?.email || user.organization?.email);
+      }
+      if (user?.company?.phone || user?.organization?.phone) {
+        setCompanyPhone(user.company?.phone || user.organization?.phone);
+      }
     }
-    if (user?.company?.email || user?.organization?.email) {
-      setCompanyEmail(user.company?.email || user.organization?.email);
-    }
-    if (user?.company?.phone || user?.organization?.phone) {
-      setCompanyPhone(user.company?.phone || user.organization?.phone);
-    }
-  }, [user]);
+  }, [user, savedDraft]);
 
   // Client info
-  const [clientName, setClientName] = useState('Dear Sir,');
-  const [clientCompany, setClientCompany] = useState('M/s. IFAFEA');
-  const [clientAddress, setClientAddress] = useState('India');
-  const [clientEmail, setClientEmail] = useState('');
-  const [clientPhone, setClientPhone] = useState('');
+  const [clientName, setClientName] = useState(() => savedDraft?.clientName ?? 'Dear Sir,');
+  const [clientCompany, setClientCompany] = useState(() => savedDraft?.clientCompany ?? 'M/s. IFAFEA');
+  const [clientAddress, setClientAddress] = useState(() => savedDraft?.clientAddress ?? 'India');
+  const [clientEmail, setClientEmail] = useState(() => savedDraft?.clientEmail ?? '');
+  const [clientPhone, setClientPhone] = useState(() => savedDraft?.clientPhone ?? '');
 
   // Salutation and opening text
-  const [salutation, setSalutation] = useState('Dear Sir,');
-  const [greetings, setGreetings] = useState('Greetings and warm wishes for the season');
-  const [openingText, setOpeningText] = useState('At the outset we thank you for the opportunity to organise our services to your esteemed organisation. In continuation to the discussions regarding the Seafood Bharat Expo 2026 at Chennai. We are pleased to present herewith our quote for the same.');
+  const [salutation, setSalutation] = useState(() => savedDraft?.salutation ?? 'Dear Sir,');
+  const [greetings, setGreetings] = useState(() => savedDraft?.greetings ?? 'Greetings and warm wishes for the season');
+  const [openingText, setOpeningText] = useState(() => savedDraft?.openingText ?? 'At the outset we thank you for the opportunity to organise our services to your esteemed organisation. In continuation to the discussions regarding the Seafood Bharat Expo 2026 at Chennai. We are pleased to present herewith our quote for the same.');
 
   // Bank details
-  const [bankName, setBankName] = useState('Axis');
-  const [bankBranch, setBankBranch] = useState('Chinmaya Nagar');
-  const [bankAccNo, setBankAccNo] = useState('923020018036099');
-  const [bankIFSC, setBankIFSC] = useState('UTIB0003450');
-  const [showBankDetails, setShowBankDetails] = useState(true);
+  const [bankName, setBankName] = useState(() => savedDraft?.bankName ?? 'Axis');
+  const [bankBranch, setBankBranch] = useState(() => savedDraft?.bankBranch ?? 'Chinmaya Nagar');
+  const [bankAccNo, setBankAccNo] = useState(() => savedDraft?.bankAccNo ?? '923020018036099');
+  const [bankIFSC, setBankIFSC] = useState(() => savedDraft?.bankIFSC ?? 'UTIB0003450');
+  const [showBankDetails, setShowBankDetails] = useState(() => savedDraft?.showBankDetails ?? true);
 
   // Quotation meta
-  const [quoteNo, setQuoteNo] = useState(`QT-${new Date().getFullYear()}-${String(Math.floor(Math.random() * 9000) + 1000)}`);
-  const [quoteDate, setQuoteDate] = useState(todayStr());
-  const [validUntil, setValidUntil] = useState(validityStr());
-  const [currency, setCurrency] = useState('INR');
-  const [taxRate, setTaxRate] = useState(18);
-  const [globalDiscount, setGlobalDiscount] = useState(7.643); // Matches 28550 discount on 373550 total (approx 7.643%)
-  const [notes, setNotes] = useState('Artwork (With high resolution CDR/AI) has to be provided by the client\nAll the materials are rented to the client.\nElectricity during the construction and Exhibition of the stall to be provided by the client');
-  const [terms, setTerms] = useState('60% Payment has to be paid as an advance at the time of confirmation and remaining 40% of first day of exhibition.');
+  const [quoteNo, setQuoteNo] = useState(() => savedDraft?.quoteNo ?? `QT-${new Date().getFullYear()}-${String(Math.floor(Math.random() * 9000) + 1000)}`);
+  const [quoteDate, setQuoteDate] = useState(() => savedDraft?.quoteDate ?? todayStr());
+  const [validUntil, setValidUntil] = useState(() => savedDraft?.validUntil ?? validityStr());
+  const [currency, setCurrency] = useState(() => savedDraft?.currency ?? 'INR');
+  const [taxRate, setTaxRate] = useState(() => savedDraft?.taxRate ?? 18);
+  const [globalDiscount, setGlobalDiscount] = useState(() => savedDraft?.globalDiscount ?? 7.643);
+  const [notes, setNotes] = useState(() => savedDraft?.notes ?? 'Artwork (With high resolution CDR/AI) has to be provided by the client\nAll the materials are rented to the client.\nElectricity during the construction and Exhibition of the stall to be provided by the client');
+  const [terms, setTerms] = useState(() => savedDraft?.terms ?? '60% Payment has to be paid as an advance at the time of confirmation and remaining 40% of first day of exhibition.');
 
-  const [clientGST, setClientGST] = useState('');
-  const [clientRef, setClientRef] = useState('');
-  const [docType, setDocType] = useState('quotation'); // 'quotation' | 'invoice'
+  const [clientGST, setClientGST] = useState(() => savedDraft?.clientGST ?? '');
+  const [clientRef, setClientRef] = useState(() => savedDraft?.clientRef ?? '');
+  const [docType, setDocType] = useState(() => savedDraft?.docType ?? 'quotation'); // 'quotation' | 'invoice'
 
   const handleDocTypeChange = (val) => {
     setDocType(val);
@@ -118,44 +155,146 @@ const QuotationPage = () => {
   };
 
   // Line items
-  const [items, setItems] = useState([
-    { id: 1, description: 'Raised platform', qty: 1, unit: '23ft x 20ft - 460 sqft', rate: 34500, discount: 0 },
-    { id: 2, description: 'Pergolo flooring', qty: 1, unit: '23ft x 20ft - 460 sqft', rate: 55200, discount: 0 },
-    { id: 3, description: 'Backwall - Woodenply framing with flex finish', qty: 1, unit: '20ft x 8ft - 160 sqft', rate: 22400, discount: 0 },
-    { id: 4, description: 'Front & side fascia structure along with supporting structure', qty: 1, unit: '', rate: 48000, discount: 0 },
-    { id: 5, description: 'Double sided backlit posters on left & right side along with supporting structure', qty: 1, unit: '2.5ft x 4ft - 2 nos', rate: 40000, discount: 0 },
-    { id: 6, description: 'Double sided backlit posters on front side along with supporting structure', qty: 1, unit: '2.5ft x 4ft - 2 nos', rate: 20000, discount: 0 },
-    { id: 7, description: 'Backlit posters on backwall', qty: 1, unit: '2.5ft x 4ft - 2 nos', rate: 15000, discount: 0 },
-    { id: 8, description: 'Pelmet on backwall & sidewall with paint finish', qty: 1, unit: '', rate: 12000, discount: 0 },
-    { id: 9, description: 'LED Tv for 3 days', qty: 1, unit: '55 inches - 2nos', rate: 21000, discount: 0 },
-    { id: 10, description: 'Reception table with bar stool', qty: 1, unit: '', rate: 9500, discount: 0 },
-    { id: 11, description: 'Double Seater sofa with tpa', qty: 1, unit: '3 nos', rate: 18000, discount: 0 },
-    { id: 12, description: 'Round Table', qty: 1, unit: '2 nos', rate: 5850, discount: 0 },
-    { id: 13, description: 'Chair', qty: 1, unit: '8 nos', rate: 3600, discount: 0 },
-    { id: 14, description: 'Printing charges - Logos & posters', qty: 1, unit: '', rate: 22000, discount: 0 },
-    { id: 15, description: 'Electrical & lighting charges', qty: 1, unit: '', rate: 26000, discount: 0 },
-    { id: 16, description: 'Profile lightings', qty: 1, unit: '', rate: 14500, discount: 0 },
-    { id: 17, description: 'Transportation charges', qty: 1, unit: '', rate: 6000, discount: 0 }
-  ]);
+  const [items, setItems] = useState(() => savedDraft?.items ?? DEFAULT_ITEMS);
 
   // UI state
-  const [signature, setSignature] = useState(null);
+  const [signature, setSignature] = useState(() => savedDraft?.signature ?? null);
   const [draggingLogo, setDraggingLogo] = useState(false);
   const [draggingSignature, setDraggingSignature] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [showPlanPicker, setShowPlanPicker] = useState(false);
   const [activeTab, setActiveTab] = useState('form'); // 'form' | 'preview'
 
-  // ── Discount & Tax visibility toggles ─────────────────────────────────────
-  const [showDiscount, setShowDiscount] = useState(true);
-  const [showTax, setShowTax] = useState(true);
-  const [taxType, setTaxType] = useState('cgst_sgst'); // 'cgst_sgst' | 'igst' | 'export_lut' | 'export_igst'
+  // ── Discount, Tax, Subtotal & Client Ref visibility toggles ───────────────
+  const [showDiscount, setShowDiscount] = useState(() => savedDraft?.showDiscount ?? true);
+  const [showTax, setShowTax] = useState(() => savedDraft?.showTax ?? true);
+  const [showSubtotal, setShowSubtotal] = useState(() => savedDraft?.showSubtotal ?? true);
+  const [showClientRef, setShowClientRef] = useState(() => savedDraft?.showClientRef ?? false);
+  const [taxType, setTaxType] = useState(() => savedDraft?.taxType ?? 'cgst_sgst'); // 'cgst_sgst' | 'igst' | 'export_lut' | 'export_igst'
+  const [leftWidth, setLeftWidth] = useState(() => savedDraft?.leftWidth ?? 42); // default 42% left, 58% right
+
+  const [autoSavedTime, setAutoSavedTime] = useState(() => {
+    if (savedDraft?.savedAt) {
+      try {
+        return new Date(savedDraft.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      } catch (e) {}
+    }
+    return null;
+  });
+
+  // ── Real-time Auto Save to localStorage ("change panna panna replace aaganum local la") ──
+  useEffect(() => {
+    try {
+      const draftData = {
+        logo,
+        companyName,
+        companyAddress,
+        companyPhone,
+        companyEmail,
+        companyGST,
+        companyWebsite,
+        clientName,
+        clientCompany,
+        clientAddress,
+        clientEmail,
+        clientPhone,
+        clientGST,
+        clientRef,
+        salutation,
+        greetings,
+        openingText,
+        bankName,
+        bankBranch,
+        bankAccNo,
+        bankIFSC,
+        showBankDetails,
+        quoteNo,
+        quoteDate,
+        validUntil,
+        currency,
+        taxRate,
+        globalDiscount,
+        notes,
+        terms,
+        docType,
+        items,
+        signature,
+        showDiscount,
+        showTax,
+        showSubtotal,
+        showClientRef,
+        taxType,
+        leftWidth,
+        savedAt: new Date().toISOString()
+      };
+      localStorage.setItem(QUOTATION_STORAGE_KEY, JSON.stringify(draftData));
+      setAutoSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    } catch (err) {
+      console.warn('[Quotation] Failed to auto-save to localStorage:', err);
+    }
+  }, [
+    logo, companyName, companyAddress, companyPhone, companyEmail, companyGST, companyWebsite,
+    clientName, clientCompany, clientAddress, clientEmail, clientPhone, clientGST, clientRef,
+    salutation, greetings, openingText, bankName, bankBranch, bankAccNo, bankIFSC, showBankDetails,
+    quoteNo, quoteDate, validUntil, currency, taxRate, globalDiscount, notes, terms, docType,
+    items, signature, showDiscount, showTax, showSubtotal, showClientRef, taxType, leftWidth
+  ]);
+
+  // ── Clear / Reset Draft Back to Defaults ─────────────────────────────────
+  const handleResetToDefault = () => {
+    if (window.confirm('Clear your local draft and reset all fields back to default template?')) {
+      try {
+        localStorage.removeItem(QUOTATION_STORAGE_KEY);
+      } catch (e) {}
+
+      setLogo(defaultLogoImg);
+      setCompanyName('The First Step Solutions');
+      setCompanyAddress('Flat No. 27, 1st Street, Kothari Nagar,\nAnnai Sathya Nagar Main Road,\nRamapuram, Chennai 600089');
+      setCompanyPhone('+91 44 3153 6968, 9344983802');
+      setCompanyEmail('hello@thefirststepsolutions.com');
+      setCompanyGST('33CBNPK3375G1ZJ');
+      setCompanyWebsite('www.thefirststepsolutions.com');
+      setClientName('Dear Sir,');
+      setClientCompany('M/s. IFAFEA');
+      setClientAddress('India');
+      setClientEmail('');
+      setClientPhone('');
+      setClientGST('');
+      setClientRef('');
+      setSalutation('Dear Sir,');
+      setGreetings('Greetings and warm wishes for the season');
+      setOpeningText('At the outset we thank you for the opportunity to organise our services to your esteemed organisation. In continuation to the discussions regarding the Seafood Bharat Expo 2026 at Chennai. We are pleased to present herewith our quote for the same.');
+      setBankName('Axis');
+      setBankBranch('Chinmaya Nagar');
+      setBankAccNo('923020018036099');
+      setBankIFSC('UTIB0003450');
+      setShowBankDetails(true);
+      setQuoteNo(`QT-${new Date().getFullYear()}-${String(Math.floor(Math.random() * 9000) + 1000)}`);
+      setQuoteDate(todayStr());
+      setValidUntil(validityStr());
+      setCurrency('INR');
+      setTaxRate(18);
+      setGlobalDiscount(7.643);
+      setNotes('Artwork (With high resolution CDR/AI) has to be provided by the client\nAll the materials are rented to the client.\nElectricity during the construction and Exhibition of the stall to be provided by the client');
+      setTerms('60% Payment has to be paid as an advance at the time of confirmation and remaining 40% of first day of exhibition.');
+      setDocType('quotation');
+      setItems(DEFAULT_ITEMS);
+      setSignature(null);
+      setShowDiscount(true);
+      setShowTax(true);
+      setShowSubtotal(true);
+      setShowClientRef(false);
+      setTaxType('cgst_sgst');
+      setLeftWidth(42);
+      setAutoSavedTime(null);
+      toast.success('Template reset to default!');
+    }
+  };
 
   const logoInputRef = useRef();
   const signatureInputRef = useRef();
   const previewRef = useRef();
 
-  const [leftWidth, setLeftWidth] = useState(42); // default 42% left, 58% right
   const [isResizing, setIsResizing] = useState(false);
 
   const startResize = useCallback((e) => {
@@ -301,9 +440,36 @@ const QuotationPage = () => {
           <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <RiFilePdf2Line style={{ color: 'var(--accent)' }} /> Quotation Builder
           </h1>
-          <p className="page-subtitle">Create professional quotations and export to PDF</p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 4, flexWrap: 'wrap' }}>
+            <p className="page-subtitle" style={{ margin: 0 }}>Create professional quotations and export to PDF</p>
+            {autoSavedTime && (
+              <span style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: '0.72rem',
+                color: '#10b981',
+                background: 'rgba(16, 185, 129, 0.1)',
+                border: '1px solid rgba(16, 185, 129, 0.25)',
+                padding: '2px 8px',
+                borderRadius: 12,
+                fontWeight: 600
+              }}>
+                <RiCheckLine style={{ fontSize: '0.85rem' }} /> Auto-saved locally {autoSavedTime}
+              </span>
+            )}
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline"
+            onClick={handleResetToDefault}
+            title="Reset all fields and clear local draft"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--text-muted)' }}
+          >
+            <RiRestartLine /> Reset Default
+          </button>
           <button
             className={`btn btn-sm ${activeTab === 'form' ? 'btn-primary' : 'btn-outline'}`}
             onClick={() => setActiveTab('form')}
@@ -432,8 +598,20 @@ const QuotationPage = () => {
                     <input style={inp} value={clientGST} onChange={e => setClientGST(e.target.value)} placeholder="GST No." />
                   </div>
                   <div>
-                    <label style={label}>Client Ref</label>
-                    <input style={inp} value={clientRef} onChange={e => setClientRef(e.target.value)} placeholder="Client Ref/Reference Info" />
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <label style={{ ...label, marginBottom: 0 }}>Client Ref</label>
+                      <label className="toggle" style={{ cursor: 'pointer', flexShrink: 0 }} title={showClientRef ? 'Hide Client Ref (Client Details will take full width)' : 'Show Client Ref'}>
+                        <input type="checkbox" checked={showClientRef} onChange={() => setShowClientRef(v => !v)} />
+                        <span className="toggle-slider" />
+                      </label>
+                    </div>
+                    <input 
+                      style={{ ...inp, opacity: showClientRef ? 1 : 0.4 }} 
+                      value={clientRef} 
+                      onChange={e => setClientRef(e.target.value)} 
+                      placeholder="Client Ref/Reference Info" 
+                      disabled={!showClientRef} 
+                    />
                   </div>
                   <div style={{ gridColumn: '1/-1' }}>
                     <label style={label}>GST / Tax Type</label>
@@ -604,6 +782,22 @@ const QuotationPage = () => {
                       <label style={{ ...label, marginBottom: 0 }}>Global Discount (%)</label>
                     </div>
                     <input style={{ ...inp, opacity: showDiscount ? 1 : 0.4 }} type="number" min="0" max="100" value={globalDiscount} onChange={e => setGlobalDiscount(e.target.value)} disabled={!showDiscount} />
+                  </div>
+
+                  {/* Sub Total toggle */}
+                  <div style={{ gridColumn: '1/-1' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: 8, border: '1px solid var(--border)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <label className="toggle" style={{ cursor: 'pointer', flexShrink: 0 }} title={showSubtotal ? 'Hide Sub Total row' : 'Show Sub Total row'}>
+                          <input type="checkbox" checked={showSubtotal} onChange={() => setShowSubtotal(v => !v)} />
+                          <span className="toggle-slider" />
+                        </label>
+                        <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)' }}>Show Sub Total in Summary Table</span>
+                      </div>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 700, color: showSubtotal ? '#10b981' : 'var(--text-muted)' }}>
+                        {showSubtotal ? 'Visible ✓' : 'Hidden'}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -879,30 +1073,53 @@ const QuotationPage = () => {
                       Date : {quoteDate.split('-').reverse().join('.')}
                     </td>
                   </tr>
-                  <tr style={{ borderBottom: '1px solid #000000', fontWeight: 800, background: '#f8fafc' }}>
-                    <td style={{ padding: '4px 6px', borderRight: '1px solid #000000', textAlign: 'center' }}>
-                      Client Details
-                    </td>
-                    <td style={{ padding: '4px 6px', textAlign: 'center' }}>
-                      Client Ref
-                    </td>
-                  </tr>
-                  <tr>
-                    <td style={{ padding: '6px 8px', borderRight: '1px solid #000000', verticalAlign: 'top' }}>
-                      <div style={{ fontWeight: 800, marginBottom: 2 }}>{clientCompany || '—'}</div>
-                      <div style={{ whiteSpace: 'pre-line', marginBottom: 4 }}>{clientAddress || '—'}</div>
-                      {clientEmail && <div style={{ marginTop: 2 }}>Email Id : {clientEmail}</div>}
-                      {clientPhone && <div style={{ marginTop: 2 }}>Contact : {clientPhone}</div>}
-                    </td>
-                    <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
-                      {clientRef && <div style={{ marginBottom: 8 }}>{clientRef}</div>}
-                      {clientGST && (
-                        <div style={{ fontWeight: 800, marginTop: clientRef ? 8 : 0 }}>
-                          GST No.{clientGST}
-                        </div>
-                      )}
-                    </td>
-                  </tr>
+                  {showClientRef ? (
+                    <>
+                      <tr style={{ borderBottom: '1px solid #000000', fontWeight: 800, background: '#f8fafc' }}>
+                        <td style={{ padding: '4px 6px', borderRight: '1px solid #000000', textAlign: 'center', width: '60%' }}>
+                          Client Details
+                        </td>
+                        <td style={{ padding: '4px 6px', textAlign: 'center', width: '40%' }}>
+                          Client Ref
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style={{ padding: '6px 8px', borderRight: '1px solid #000000', verticalAlign: 'top', width: '60%' }}>
+                          <div style={{ fontWeight: 800, marginBottom: 2 }}>{clientCompany || '—'}</div>
+                          <div style={{ whiteSpace: 'pre-line', marginBottom: 4 }}>{clientAddress || '—'}</div>
+                          {clientEmail && <div style={{ marginTop: 2 }}>Email Id : {clientEmail}</div>}
+                          {clientPhone && <div style={{ marginTop: 2 }}>Contact : {clientPhone}</div>}
+                        </td>
+                        <td style={{ padding: '6px 8px', verticalAlign: 'top', width: '40%' }}>
+                          {clientRef && <div style={{ marginBottom: 8 }}>{clientRef}</div>}
+                          {clientGST && (
+                            <div style={{ fontWeight: 800, marginTop: clientRef ? 8 : 0 }}>
+                              GST No.{clientGST}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    </>
+                  ) : (
+                    <>
+                      <tr style={{ borderBottom: '1px solid #000000', fontWeight: 800, background: '#f8fafc' }}>
+                        <td colSpan={2} style={{ padding: '4px 6px', textAlign: 'center', width: '100%' }}>
+                          Client Details
+                        </td>
+                      </tr>
+                      <tr>
+                        <td colSpan={2} style={{ padding: '6px 8px', verticalAlign: 'top', width: '100%' }}>
+                          <div style={{ fontWeight: 800, marginBottom: 2 }}>{clientCompany || '—'}</div>
+                          <div style={{ whiteSpace: 'pre-line', marginBottom: 4 }}>{clientAddress || '—'}</div>
+                          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 2 }}>
+                            {clientEmail && <div>Email Id : {clientEmail}</div>}
+                            {clientPhone && <div>Contact : {clientPhone}</div>}
+                            {clientGST && <div style={{ fontWeight: 800 }}>GST No.{clientGST}</div>}
+                          </div>
+                        </td>
+                      </tr>
+                    </>
+                  )}
                 </tbody>
               </table>
 
@@ -953,7 +1170,7 @@ const QuotationPage = () => {
                       <td style={{ padding: '4px 6px', textAlign: 'right', border: '1px solid #000000' }}>-{Number(discountAmt).toFixed(2)}</td>
                     </tr>
                   )}
-                  {(showDiscount || showTax) && (
+                  {showSubtotal && (showDiscount || showTax) && (
                     <tr style={{ fontWeight: 800 }}>
                       <td colSpan={3} style={{ padding: '4px 6px', textAlign: 'left', border: '1px solid #000000' }}>Sub Total</td>
                       <td style={{ padding: '4px 6px', textAlign: 'right', border: '1px solid #000000' }}>{Number(taxableAmt).toFixed(2)}</td>

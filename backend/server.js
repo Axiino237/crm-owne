@@ -16,6 +16,8 @@ const io = socketIo(server, {
 
 // Map of active users: userId -> Set(socket.id)
 const activeUsers = new Map();
+// Map of active calls: socket.id -> targetUserId
+const activeCallPairs = new Map();
 
 // Configure socket authentication middleware
 io.use(async (socket, next) => {
@@ -53,13 +55,112 @@ io.on('connection', (socket) => {
   }
   activeUsers.get(userId).add(socket.id);
 
+  // Join personal user room so direct messages reach all sockets for this user
+  socket.join(`user_${userId}`);
+  socket.join(`user_${String(userId)}`);
+
   // Join rooms for easy broadcasting
   socket.join(`org_${socket.user.organizationId}`);
   if (socket.user.companyId) {
     socket.join(`company_${socket.user.companyId}`);
   }
 
+  // 🎥 WebRTC Video & Audio Call Signaling
+  socket.on('call:initiate', async ({ receiverId, callType = 'video', channelId }) => {
+    const caller = socket.user;
+    activeCallPairs.set(socket.id, receiverId);
+
+    const callData = {
+      callerId: caller.id,
+      callerName: caller.name,
+      callerAvatar: caller.avatar,
+      receiverId,
+      callType,
+      channelId,
+      timestamp: Date.now()
+    };
+
+    // Emit cleanly to the recipient's personal user room
+    io.to(`user_${receiverId}`).emit('call:incoming', callData);
+
+    // Deliver Web Push notification if receiver is in background / closed
+    try {
+      const { sendPushToUser } = require('./utils/webPush');
+      sendPushToUser(receiverId, {
+        title: `🎥 Incoming Video Call from ${caller.name}`,
+        body: `Tap to answer the call`,
+        url: `/chat?userId=${caller.id}&incomingCall=true`,
+        tag: `call-${caller.id}`,
+        requireInteraction: true,
+        data: {
+          type: 'video_call',
+          callerId: caller.id,
+          callerName: caller.name,
+          callType
+        }
+      }).catch(err => console.warn('[VideoCall WebPush error]:', err.message));
+    } catch (e) {}
+  });
+
+  // Helper to cleanly remove active call pairings between two users
+  const clearActiveCall = (userId1, userId2) => {
+    for (const [sid, peerId] of activeCallPairs.entries()) {
+      if (String(peerId) === String(userId1) || String(peerId) === String(userId2)) {
+        activeCallPairs.delete(sid);
+      }
+    }
+  };
+
+  socket.on('call:accept', ({ callerId }) => {
+    activeCallPairs.set(socket.id, callerId);
+
+    io.to(`user_${callerId}`).emit('call:accepted', {
+      receiverId: socket.user.id,
+      receiverName: socket.user.name
+    });
+  });
+
+  socket.on('call:reject', ({ callerId, reason }) => {
+    activeCallPairs.delete(socket.id);
+    clearActiveCall(socket.user.id, callerId);
+
+    io.to(`user_${callerId}`).emit('call:rejected', {
+      receiverId: socket.user.id,
+      receiverName: socket.user.name,
+      reason: reason || 'declined'
+    });
+  });
+
+  socket.on('call:end', ({ targetUserId }) => {
+    activeCallPairs.delete(socket.id);
+    clearActiveCall(socket.user.id, targetUserId);
+
+    if (targetUserId) {
+      io.to(`user_${targetUserId}`).emit('call:ended', {
+        fromUserId: socket.user.id
+      });
+    }
+  });
+
+  socket.on('call:signal', ({ targetUserId, signal }) => {
+    if (targetUserId) {
+      io.to(`user_${targetUserId}`).emit('call:signal', {
+        fromUserId: socket.user.id,
+        signal
+      });
+    }
+  });
+
   socket.on('disconnect', () => {
+    // If user disconnects during an ongoing call, inform the other party immediately
+    if (activeCallPairs.has(socket.id)) {
+      const peerId = activeCallPairs.get(socket.id);
+      activeCallPairs.delete(socket.id);
+      if (peerId) {
+        io.to(`user_${peerId}`).emit('call:ended', { fromUserId: userId });
+      }
+    }
+
     const userSockets = activeUsers.get(userId);
     if (userSockets) {
       userSockets.delete(socket.id);
@@ -76,13 +177,17 @@ io.on('connection', (socket) => {
 app.set('io', io);
 app.set('activeUsers', activeUsers);
 
+// ⏰ Start automated 30-minute check-in reminder service (IST Shift Hours)
+const { startAttendanceReminderService } = require('./utils/attendanceReminder');
+startAttendanceReminderService(io, activeUsers);
+
 // Middleware
 app.use(cors({
   origin: true,
   credentials: true
 }));
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.use(express.json({ limit: '200mb' }));
+app.use(express.urlencoded({ extended: true, limit: '200mb' }));
 
 // Routes
 app.use('/api/auth', require('./routes/auth'));
@@ -95,6 +200,7 @@ app.use('/api/departments', require('./routes/departments'));
 app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/org-overview', require('./routes/orgOverview'));
 app.use('/api/leads', require('./routes/leads'));
+app.use('/api/expos', require('./routes/expos'));
 app.use('/api/performance', require('./routes/performance'));
 app.use('/api/closed-sales', require('./routes/closedSales'));
 app.use('/api/designs', require('./routes/designs'));
@@ -102,6 +208,7 @@ app.use('/api/audit-logs', require('./routes/auditLogs'));
 app.use('/api/attendance', require('./routes/attendance'));
 app.use('/api/chat', require('./routes/chat'));
 app.use('/api/staff-summary', require('./routes/staffSummary'));
+app.use('/api/notifications', require('./routes/notifications'));
 app.use('/uploads', require('express').static(require('path').join(__dirname, 'uploads')));
 
 // Health check
@@ -162,14 +269,21 @@ const startServer = async () => {
           });
         };
 
-        // ✅ Dashboard — ALL business stat widgets
+        // ✅ Dashboard — ALL business stat widgets & scopes
         await ensurePerm('dashboard', 'dashboard-home');
+        await ensurePerm('dashboard', 'dashboard-all');
+        await ensurePerm('dashboard', 'dashboard-date-filter');
+        await ensurePerm('dashboard', 'dashboard-user-filter');
         await ensurePerm('dashboard', 'leads-widget');
         await ensurePerm('dashboard', 'calls-widget');
         await ensurePerm('dashboard', 'interested-leads-widget');
         await ensurePerm('dashboard', 'projects-widget');
         await ensurePerm('dashboard', 'pending-projects-widget');
         await ensurePerm('dashboard', 'completed-projects-widget');
+        await ensurePerm('dashboard', 'quote-sent-count-card');
+        await ensurePerm('dashboard', 'quote-sent-count-card-team');
+        await ensurePerm('dashboard', 'quote-sent-value-card');
+        await ensurePerm('dashboard', 'quote-sent-value-card-team');
         await ensurePerm('dashboard', 'total-profit-card');
         await ensurePerm('dashboard', 'monthly-profit-card');
         await ensurePerm('dashboard', 'deductions-card');
@@ -182,17 +296,29 @@ const startServer = async () => {
         await ensurePerm('dashboard', 'pending-designs-widget');
         await ensurePerm('dashboard', 'completed-designs-widget');
         await ensurePerm('dashboard', 'change-designs-widget');
+        await ensurePerm('dashboard', 'top-performers-widget');
+        await ensurePerm('dashboard', 'upcoming-expos-widget');
         await ensurePerm('dashboard', 'system-overview');
 
         // ✅ Core modules
         await ensurePerm('performance', 'performance-view');
         await ensurePerm('closed_sales', 'closed-sales-list');
         await ensurePerm('closed_sales', 'closed-sales-all');
+        await ensurePerm('closed_sales', 'closed-sales-filters');
+        await ensurePerm('closed_sales', 'closed-sales-name-filter');
+        await ensurePerm('closed_sales', 'closed-sales-sort');
         await ensurePerm('closed_sales', 'closed-sales-value');
         await ensurePerm('closed_sales', 'closed-sales-paid');
         await ensurePerm('closed_sales', 'closed-sales-balance');
         await ensurePerm('closed_sales', 'closed-sales-vendor-payout');
+        await ensurePerm('closed_sales', 'closed-sales-tax-calc');
         await ensurePerm('attendance', 'attendance-list');
+        await ensurePerm('attendance', 'attendance-my-corrections');
+        await ensurePerm('attendance', 'attendance-correction-approvals');
+        await ensurePerm('attendance', 'attendance-payroll');
+        await ensurePerm('attendance', 'attendance-team');
+        await ensurePerm('attendance', 'attendance-all-departments');
+        await ensurePerm('attendance', 'attendance-holidays');
 
         // ✅ Chat module
         await ensurePerm('chat', 'chat-room');
@@ -205,6 +331,7 @@ const startServer = async () => {
 
         // ✅ Leads & Quotations
         await ensurePerm('leads', 'leads-list');
+        await ensurePerm('leads', 'leads-all');
         await ensurePerm('leads', 'lead-create');
         await ensurePerm('leads', 'lead-edit');
         await ensurePerm('leads', 'lead-delete');

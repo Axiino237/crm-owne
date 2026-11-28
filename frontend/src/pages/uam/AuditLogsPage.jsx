@@ -5,6 +5,7 @@ import {
 } from 'react-icons/ri';
 import toast from 'react-hot-toast';
 import AppLayout from '../../components/AppLayout';
+import PaginationBar from '../../components/PaginationBar';
 import api from '../../api/axios';
 
 const MODULES_LIST = [
@@ -31,7 +32,7 @@ const AuditLogsPage = () => {
   const [loading, setLoading] = useState(false);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const [limit] = useState(10);
+  const [limit, setLimit] = useState(10);
   const [search, setSearch] = useState('');
   const [selectedModule, setSelectedModule] = useState('');
   const [selectedAction, setSelectedAction] = useState('');
@@ -39,7 +40,7 @@ const AuditLogsPage = () => {
   // Details Modal
   const [selectedLog, setSelectedLog] = useState(null);
 
-  const fetchLogs = useCallback(async (pageNum = 1) => {
+  const fetchLogs = useCallback(async (pageNum = page) => {
     setLoading(true);
     try {
       const response = await api.get('/audit-logs', {
@@ -54,7 +55,6 @@ const AuditLogsPage = () => {
       if (response.data.success) {
         setLogs(response.data.logs || []);
         setTotal(response.data.total || 0);
-        setPage(pageNum);
       }
     } catch (err) {
       toast.error('Failed to fetch audit logs');
@@ -62,11 +62,11 @@ const AuditLogsPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [search, selectedModule, selectedAction, limit]);
+  }, [search, selectedModule, selectedAction, limit, page]);
 
   useEffect(() => {
-    fetchLogs(1);
-  }, [selectedModule, selectedAction, fetchLogs]);
+    fetchLogs(page);
+  }, [page, limit, selectedModule, selectedAction]);
 
   // Statistics calculations
   const totalCount = total;
@@ -316,34 +316,15 @@ const AuditLogsPage = () => {
       </div>
 
       {/* Pagination */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '16px' }}>
-        <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
-          Showing <strong>{Math.min((page - 1) * limit + 1, total)}</strong> to{' '}
-          <strong>{Math.min(page * limit, total)}</strong> of <strong>{total}</strong> logs
-        </div>
-        
-        <div className="pagination" style={{ marginTop: 0 }}>
-          <button 
-            className="page-btn" 
-            disabled={page <= 1 || loading}
-            onClick={() => fetchLogs(page - 1)}
-            id="prev-page-btn"
-          >
-            &lt;
-          </button>
-          <span style={{ fontSize: '0.8125rem', padding: '0 8px', color: 'var(--text-secondary)' }}>
-            {page} / {totalPages}
-          </span>
-          <button 
-            className="page-btn" 
-            disabled={page >= totalPages || loading}
-            onClick={() => fetchLogs(page + 1)}
-            id="next-page-btn"
-          >
-            &gt;
-          </button>
-        </div>
-      </div>
+      <PaginationBar
+        page={page}
+        setPage={setPage}
+        total={total}
+        limit={limit}
+        setLimit={setLimit}
+        label="logs"
+        pageSizeOptions={[10, 25, 50, 100]}
+      />
 
       {/* Log Details Modal */}
       {selectedLog && (

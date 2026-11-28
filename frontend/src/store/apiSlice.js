@@ -67,6 +67,16 @@ export const apiSlice = createApi({
       invalidatesTags: ['Attendance']
     }),
 
+    // Extend Shift / Add hours after checkout
+    extendSession: builder.mutation({
+      query: (data) => ({
+        url: '/attendance/extend-session',
+        method: 'POST',
+        data
+      }),
+      invalidatesTags: ['Attendance']
+    }),
+
     // Get My Leaves
     getMyLeaves: builder.query({
       query: () => ({
@@ -217,7 +227,10 @@ export const apiSlice = createApi({
         url: `/chat/messages?chatServerId=${chatServerId || ''}&companyId=${companyId || ''}&receiverId=${receiverId || ''}`,
         method: 'GET'
       }),
-      providesTags: ['ChatMessages']
+      providesTags: (result, error, arg) => [
+        'ChatMessages',
+        { type: 'ChatMessages', id: arg?.receiverId || arg?.chatServerId || arg?.companyId || 'LIST' }
+      ]
     }),
 
     sendChatMessage: builder.mutation({
@@ -226,7 +239,9 @@ export const apiSlice = createApi({
         method: 'POST',
         data
       }),
-      invalidatesTags: ['ChatMessages']
+      invalidatesTags: (result, error, arg) => [
+        { type: 'ChatMessages', id: arg?.receiverId || arg?.chatServerId || arg?.companyId || 'LIST' }
+      ]
     }),
 
     getChatMembers: builder.query({
@@ -244,6 +259,7 @@ export const {
   useGetTeamTodayQuery,
   useCheckInMutation,
   useCheckOutMutation,
+  useExtendSessionMutation,
   useGetMyLeavesQuery,
   useGetTeamLeavesQuery,
   useApplyLeaveMutation,
