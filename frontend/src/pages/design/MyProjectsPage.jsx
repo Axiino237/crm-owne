@@ -586,7 +586,7 @@ const CompleteModelModal = ({ order, onClose, onCompleted }) => {
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 const MyProjectsPage = () => {
-  const { hasPermission } = useAuth();
+  const { hasPermission, selectedCompanyId } = useAuth();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [viewOrder, setViewOrder] = useState(null);
@@ -598,13 +598,14 @@ const MyProjectsPage = () => {
   const fetchOrders = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get('/designs/my');
+      const q = selectedCompanyId && selectedCompanyId !== 'all' ? `?companyId=${selectedCompanyId}` : '';
+      const res = await api.get(`/designs/my${q}`);
       setOrders(res.data.orders || []);
     } catch {
       toast.error('Failed to load my projects');
     }
     setLoading(false);
-  }, []);
+  }, [selectedCompanyId]);
 
   useEffect(() => { fetchOrders(); }, [fetchOrders]);
 

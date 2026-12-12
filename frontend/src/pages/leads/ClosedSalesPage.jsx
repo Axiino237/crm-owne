@@ -24,7 +24,7 @@ const truncate = (str, max = 10) => {
 };
 
 const ClosedSalesPage = () => {
-  const { hasPermission, user, selectedCompanyId } = useAuth();
+  const { hasPermission, user, selectedCompanyId, isModuleEnabled } = useAuth();
   const isSuper = user?.isSuperAdmin || user?.role?.level === 'super_admin';
 
   const [leads, setLeads] = useState([]);
@@ -47,7 +47,7 @@ const ClosedSalesPage = () => {
   const canViewCardTotalValue = isSuper || hasPermission('closed_sales', 'closed-sales-card-total-value', 'canView');
   const canViewCardPaid = isSuper || hasPermission('closed_sales', 'closed-sales-card-paid', 'canView');
   const canViewCardBalance = isSuper || hasPermission('closed_sales', 'closed-sales-card-balance', 'canView');
-  const canViewCardVendor = isSuper || hasPermission('closed_sales', 'closed-sales-card-vendor', 'canView');
+  const canViewCardVendor = isModuleEnabled('vendor_payout') && (isSuper || hasPermission('closed_sales', 'closed-sales-card-vendor', 'canView'));
 
   // Table Columns Permissions (Separate UAM control)
   const canViewColBaseValue = isSuper || hasPermission('closed_sales', 'closed-sales-value', 'canView');
@@ -62,8 +62,8 @@ const ClosedSalesPage = () => {
 
   const canViewColBalance = isSuper || hasPermission('closed_sales', 'closed-sales-balance', 'canView');
 
-  const canViewColVendor = isSuper || hasPermission('closed_sales', 'closed-sales-vendor-payout', 'canView');
-  const canEditVendorPay = isSuper || hasPermission('closed_sales', 'closed-sales-vendor-payout', 'canEdit');
+  const canViewColVendor = isModuleEnabled('vendor_payout') && (isSuper || hasPermission('closed_sales', 'closed-sales-vendor-payout', 'canView'));
+  const canEditVendorPay = isModuleEnabled('vendor_payout') && (isSuper || hasPermission('closed_sales', 'closed-sales-vendor-payout', 'canEdit'));
 
   const canUseTaxCalc = isSuper || hasPermission('closed_sales', 'closed-sales-tax-calc', 'canView') || hasPermission('closed_sales', 'closed-sales-tax-calc', 'canEdit');
 
@@ -390,7 +390,7 @@ const ClosedSalesPage = () => {
               <RiUserReceivedLine />
             </div>
             <div>
-              <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', fontWeight: 600, textTransform: 'uppercase' }}>Paid to Vendor</div>
+              <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', fontWeight: 600, textTransform: 'uppercase' }}>Project Expenses</div>
               <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'rgb(245,158,11)', marginTop: 2 }}>{formatCurrency(totalVendor)}</div>
             </div>
           </div>
@@ -621,7 +621,7 @@ const ClosedSalesPage = () => {
                       )}
                       {canViewColVendor && (
                         <th onClick={() => handleSortToggle('vendorPaidAmount')} style={{ textAlign: 'right', cursor: canUseSort ? 'pointer' : 'default', userSelect: 'none' }}>
-                          Vendor Payout {getSortIndicator('vendorPaidAmount')}
+                          Project Expenses {getSortIndicator('vendorPaidAmount')}
                         </th>
                       )}
                       <th>Caller</th>
@@ -947,7 +947,7 @@ const ClosedSalesPage = () => {
               {canViewColVendor && (
                 <div className="form-grid-2" style={{ gap: 12 }}>
                   <div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>Vendor Payout</div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>Project Expenses</div>
                     <div style={{ fontSize: '0.875rem', color: 'rgb(245,158,11)', fontWeight: 700 }}>{formatCurrency(viewLead.vendorPaidAmount)}</div>
                   </div>
                 </div>
@@ -1241,7 +1241,7 @@ const ClosedSalesPage = () => {
                 {canViewColVendor && (
                   <div className="form-group" style={{ margin: 0 }}>
                     <label className="form-label" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <span>Paid to Vendor (INR)</span>
+                      <span>Project Expenses (INR)</span>
                       {!canEditVendorPay && (
                         <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 4 }}>
                           <RiLockLine /> Read Only
@@ -1255,7 +1255,7 @@ const ClosedSalesPage = () => {
                       value={editForm.vendorPaidAmount}
                       onChange={e => setEditForm(p => ({ ...p, vendorPaidAmount: e.target.value }))}
                       disabled={!canEditVendorPay}
-                      placeholder="Amount paid to vendor/partner"
+                      placeholder="Project expenses amount"
                       style={!canEditVendorPay ? { opacity: 0.65, cursor: 'not-allowed', background: 'rgba(255,255,255,0.03)' } : {}}
                     />
                   </div>

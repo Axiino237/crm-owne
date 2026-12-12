@@ -153,67 +153,6 @@ const LeaderboardPage = () => {
             )}
           </div>
 
-          {/* Company Switcher Tabs for Leaderboard */}
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            flexWrap: 'wrap',
-            marginTop: 18,
-            paddingTop: 16,
-            borderTop: '1px solid rgba(255, 255, 255, 0.08)'
-          }}>
-            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#94a3b8' }}>
-              🏢 Company:
-            </span>
-            {(user?.isSuperAdmin || user?.role?.level === 'super_admin' || user?.role?.name?.toLowerCase().includes('director')) && (
-              <button
-                type="button"
-                className={`btn btn-sm ${selectedCompanyId === 'all' ? 'btn-primary' : 'btn-outline'}`}
-                onClick={() => setSelectedCompanyId('all')}
-                style={{ borderRadius: 20, padding: '3px 14px', fontSize: '0.78rem', fontWeight: 700 }}
-              >
-                All Companies
-              </button>
-            )}
-            {companies.map(c => {
-              const isSelected = selectedCompanyId === c.id;
-              const isAxiino = c.name?.toLowerCase().includes('axiino');
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-outline'}`}
-                  onClick={() => setSelectedCompanyId(c.id)}
-                  style={{
-                    borderRadius: 20,
-                    padding: '3px 14px',
-                    fontSize: '0.78rem',
-                    fontWeight: 700,
-                    borderColor: isSelected ? undefined : (isAxiino ? 'rgba(16, 185, 129, 0.4)' : 'rgba(99, 102, 241, 0.4)'),
-                    color: isSelected ? undefined : (isAxiino ? '#10b981' : '#818cf8'),
-                    background: isSelected ? undefined : 'rgba(15, 23, 42, 0.6)'
-                  }}
-                >
-                  {isAxiino ? '🚀 ' : '🏭 '} {c.name}
-                </button>
-              );
-            })}
-            {currentCompany && (
-              <span style={{
-                marginLeft: 'auto',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                color: '#38bdf8',
-                background: 'rgba(56, 189, 248, 0.12)',
-                border: '1px solid rgba(56, 189, 248, 0.3)',
-                padding: '4px 12px',
-                borderRadius: 8
-              }}>
-                📍 Viewing Company: <strong>{currentCompany.name}</strong>
-              </span>
-            )}
-          </div>
         </div>
 
         {/* 🏆 Top 3 Overall Champions Section Header */}

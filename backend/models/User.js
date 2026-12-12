@@ -105,6 +105,10 @@ const User = sequelize.define('User', {
   createdById: {
     type: DataTypes.UUID,
     allowNull: true
+  },
+  joiningDate: {
+    type: DataTypes.DATEONLY,
+    allowNull: true
   }
 }, {
   tableName: 'crm_users',

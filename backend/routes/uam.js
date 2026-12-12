@@ -134,6 +134,14 @@ router.post('/users', checkPermission('uam', 'users-list', 'canCreate'), async (
       return res.status(403).json({ success: false, message: 'Cannot create Super Admin via UAM' });
 
     const targetOrgId = req.user.isSuperAdmin ? (organizationId || null) : (req.user.organizationId || null);
+
+    if (targetOrgId) {
+      const { checkPlanQuota } = require('../utils/subscriptionGuard');
+      const quota = await checkPlanQuota(targetOrgId, 'users');
+      if (!quota.allowed) {
+        return res.status(quota.statusCode || 403).json({ success: false, message: quota.message });
+      }
+    }
     
     // Resolve multi-company selection
     const resolvedCompanyIds = Array.isArray(companyIds) 

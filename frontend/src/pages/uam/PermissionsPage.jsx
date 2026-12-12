@@ -32,7 +32,7 @@ const SCREEN_LABELS = {
   'closed-sales-card-total-value': 'Card: Total Deal Value (Overview Card)',
   'closed-sales-card-paid': 'Card: Amount Paid (Overview Card)',
   'closed-sales-card-balance': 'Card: Pending Balance (Overview Card)',
-  'closed-sales-card-vendor': 'Card: Paid to Vendor (Overview Card)',
+  'closed-sales-card-vendor': 'Card: Project Expenses (Overview Card)',
 
   // Closed Sales - Table Columns
   'closed-sales-value': 'Column: Base Deal Value (Table Column & Input)',
@@ -41,7 +41,7 @@ const SCREEN_LABELS = {
   'closed-sales-total-value': 'Column: Total Deal Value (Table Column)',
   'closed-sales-paid': 'Column: Paid Amount (Table Column & Input)',
   'closed-sales-balance': 'Column: Pending Balance (Table Column & View)',
-  'closed-sales-vendor-payout': 'Column: Vendor Payout (Table Column & Input)',
+  'closed-sales-vendor-payout': 'Column: Project Expenses (Table Column & Input)',
 
   // Closed Sales - Actions & Scope
   'closed-sales-tax-calc': 'Action: GST & TDS Tax Calculator (Edit Modal)',
@@ -71,13 +71,19 @@ const SCREEN_LABELS = {
   'staff-summary': 'Staff Overview — Own Profile Only (Personal Access)',
   'staff-summary-dept': 'Staff Overview — Own Department (Team Staff)',
   'staff-summary-all': 'Staff Overview — Overall Org (All Departments & Dropdown)',
+  'profile-joining-date': 'Profile — Joining Date (View & Edit)',
   'attendance-list': 'My Attendance Calendar',
   'attendance-my-corrections': 'My Correction Requests',
   'attendance-correction-approvals': 'Correction Approvals (Team Requests)',
   'attendance-payroll': 'Monthly Payroll & Deductions',
+  'attendance-payslip': 'Employee Payslips — My Own (View & Print)',
+  'attendance-payslip-team': 'Employee Payslips — My Team / Department',
+  'attendance-payslip-all': 'Employee Payslips — All Company Staff',
   'attendance-team': 'Team Daily Logs',
   'attendance-all-departments': 'Attendance — Overall Org (All Departments Dropdown)',
   'attendance-holidays': 'Holidays Configuration',
+  'saas-billing': '💳 SaaS Plan & Billing (View & Upgrade)',
+  'saas-tenants': '🌐 Platform SaaS Tenants & MRR (Super Admin)',
   'performance-team': 'Team Performance View (Show Department Team)',
   'performance-all-departments': 'Switch All Departments (Department Dropdown)',
   'leaderboard-view': '🏆 Sales Leaderboard (Access & View)',
@@ -111,7 +117,7 @@ const SCREEN_DESCRIPTIONS = {
   'closed-sales-card-total-value': 'Show or hide the Total Deal Value overview card at the top',
   'closed-sales-card-paid': 'Show or hide the Amount Paid overview card at the top',
   'closed-sales-card-balance': 'Show or hide the Pending Balance overview card at the top',
-  'closed-sales-card-vendor': 'Show or hide the Paid to Vendor overview card at the top',
+  'closed-sales-card-vendor': 'Show or hide the Project Expenses overview card at the top',
 
   // Columns descriptions
   'closed-sales-value': 'Show or hide the Base Deal Value column in table and allow editing base value',
@@ -120,7 +126,7 @@ const SCREEN_DESCRIPTIONS = {
   'closed-sales-total-value': 'Show or hide the final Total Value column in closed sales table',
   'closed-sales-paid': 'Show or hide the Paid Amount column in table and allow editing paid amount',
   'closed-sales-balance': 'Show or hide the Pending Balance column in closed sales table',
-  'closed-sales-vendor-payout': 'Show or hide the Vendor Payout column in table and allow editing vendor payout',
+  'closed-sales-vendor-payout': 'Show or hide the Project Expenses column in table and allow editing project expenses',
   'closed-sales-tax-calc': 'Allow role to use the GST (18%) and TDS (2%) tax calculator and see breakdown cards in Edit Deal Financials',
   'dashboard-home': 'Allow user to view personal dashboard metrics specifically for their own assigned data (Own Scope)',
   'dashboard-all': 'Allow user to view team metrics across ALL staff in the organization on dashboard (Team / Org Scope)',
@@ -139,13 +145,19 @@ const SCREEN_DESCRIPTIONS = {
   'staff-summary': 'User can view their own personal staff summary, leave quota, and compensation',
   'staff-summary-dept': 'User can view staff summary for members in their assigned department',
   'staff-summary-all': 'User can view all staff across the organization and switch departments in dropdown',
+  'profile-joining-date': 'Allow user to view and edit their Joining Date in Profile (used for attendance & payroll start date)',
   'attendance-list': 'User can view their personal attendance calendar, punch in/out, and logs',
   'attendance-my-corrections': 'User can view and submit attendance regularization / correction requests',
   'attendance-correction-approvals': 'User can view and approve/reject team attendance correction requests',
   'attendance-payroll': 'User can view monthly salary calculation, absent deductions, and payroll summary',
+  'attendance-payslip': 'User can view and print ONLY their own monthly payslip',
+  'attendance-payslip-team': 'Manager / Dept Head can view payslips for their team / department members',
+  'attendance-payslip-all': 'User can view and print payslips for all staff in the company',
   'attendance-team': 'User can view team daily attendance presence logs',
   'attendance-all-departments': 'User can view attendance records across all departments in the organization and switch departments in dropdown',
   'attendance-holidays': 'User can configure and manage public and company holidays',
+  'saas-billing': 'Organization Admin can view subscription usage, trial status, and upgrade SaaS plans',
+  'saas-tenants': 'Platform Super Admin can view all tenant organizations, MRR, and manage subscriptions',
   'performance-team': 'User can view entire department team metrics instead of only personal performance',
   'performance-all-departments': 'User can access and switch between all departments in the Performance dropdown'
 };
@@ -153,7 +165,7 @@ const SCREEN_DESCRIPTIONS = {
 const PermissionsPage = () => {
   const { roleId } = useParams();
   const navigate = useNavigate();
-  const { refreshAuth, hasPermission } = useAuth();
+  const { refreshAuth, hasPermission, isModuleEnabled } = useAuth();
 
   const [roles, setRoles] = useState([]);
   const [selectedRoleId, setSelectedRoleId] = useState(roleId || '');
@@ -291,8 +303,12 @@ const PermissionsPage = () => {
     }
   };
 
-  // Filter modules by search term
+  // Filter modules by selected company's enabledModules + search term
+  const COMPANY_SCOPED_MODULES = new Set([
+    'dashboard', 'leads', 'quotations', 'performance', 'closed_sales', 'design', 'attendance', 'chat'
+  ]);
   const filteredModules = Object.entries(moduleScreens).filter(([module]) => {
+    if (COMPANY_SCOPED_MODULES.has(module) && !isModuleEnabled(module)) return false;
     if (!searchModule) return true;
     return module.toLowerCase().includes(searchModule.toLowerCase());
   });

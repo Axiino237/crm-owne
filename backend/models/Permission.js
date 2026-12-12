@@ -12,7 +12,7 @@ const Permission = sequelize.define('Permission', {
     allowNull: false
   },
   module: {
-    type: DataTypes.ENUM('dashboard', 'uam', 'roles', 'permissions', 'organizations', 'companies', 'departments', 'leads', 'quotations', 'performance', 'closed_sales', 'design', 'chat', 'attendance'),
+    type: DataTypes.ENUM('dashboard', 'uam', 'roles', 'permissions', 'organizations', 'companies', 'departments', 'leads', 'quotations', 'performance', 'closed_sales', 'design', 'chat', 'attendance', 'saas'),
     allowNull: false
   },
   screen: {
@@ -25,7 +25,7 @@ const Permission = sequelize.define('Permission', {
       'org-overview', 'system-overview',
       'pending-designs-widget', 'completed-designs-widget', 'change-designs-widget', 'total-designs-widget',
       'top-performers-widget', 'upcoming-expos-widget',
-      'users-list', 'user-create', 'user-edit', 'audit-logs-list', 'staff-summary', 'staff-summary-dept', 'staff-summary-all',
+      'users-list', 'user-create', 'user-edit', 'audit-logs-list', 'staff-summary', 'staff-summary-dept', 'staff-summary-all', 'profile-joining-date',
       'roles-list', 'role-create', 'role-edit',
       'permissions-list', 'permission-edit',
       'organizations-list', 'organization-create', 'organization-edit',
@@ -41,7 +41,8 @@ const Permission = sequelize.define('Permission', {
       'design-list',
       'my-projects-list', 'completed-models-list',
       'chat-room', 'chat-workspaces',
-      'attendance-list', 'attendance-my-corrections', 'attendance-correction-approvals', 'attendance-payroll', 'attendance-team', 'attendance-all-departments', 'attendance-holidays'
+      'attendance-list', 'attendance-my-corrections', 'attendance-correction-approvals', 'attendance-payroll', 'attendance-payslip', 'attendance-payslip-team', 'attendance-payslip-all', 'attendance-team', 'attendance-all-departments', 'attendance-holidays',
+      'saas-billing', 'saas-tenants'
     ),
     allowNull: false
   },

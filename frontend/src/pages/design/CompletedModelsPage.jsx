@@ -6,6 +6,7 @@ import {
   RiVideoLine, RiFolderZipLine
 } from 'react-icons/ri';
 import AppLayout from '../../components/AppLayout';
+import { useAuth } from '../../context/AuthContext';
 import api from '../../api/axios';
 import toast from 'react-hot-toast';
 import {
@@ -273,31 +274,51 @@ const ModelDetailDrawer = ({ order, onClose }) => {
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 const CompletedModelsPage = () => {
+  const { selectedCompanyId } = useAuth();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [search, setSearch] = useState('');
+  const [expoFilter, setExpoFilter] = useState('');
+  const [designerFilter, setDesignerFilter] = useState('');
 
   const fetchOrders = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get('/designs/completed-models');
+      const q = selectedCompanyId && selectedCompanyId !== 'all' ? `?companyId=${selectedCompanyId}` : '';
+      const res = await api.get(`/designs/completed-models${q}`);
       setOrders(res.data.orders || []);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to load completed designs');
     }
     setLoading(false);
-  }, []);
+  }, [selectedCompanyId]);
 
   useEffect(() => { fetchOrders(); }, [fetchOrders]);
 
-  const filtered = orders.filter(o =>
-    !search ||
-    o.companyName?.toLowerCase().includes(search.toLowerCase()) ||
-    o.exhibitionName?.toLowerCase().includes(search.toLowerCase()) ||
-    o.lead?.name?.toLowerCase().includes(search.toLowerCase()) ||
-    o.lead?.companyName?.toLowerCase().includes(search.toLowerCase())
-  );
+  const uniqueExpos = Array.from(
+    new Set(orders.map(o => (o.exhibitionName || '').trim()).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
+
+  const uniqueDesigners = Array.from(
+    new Map(
+      orders
+        .filter(o => o.designer?.id && o.designer?.name)
+        .map(o => [o.designer.id, o.designer.name])
+    ).entries()
+  ).sort((a, b) => a[1].localeCompare(b[1]));
+
+  const filtered = orders.filter(o => {
+    const matchesSearch = !search ||
+      o.companyName?.toLowerCase().includes(search.toLowerCase()) ||
+      o.exhibitionName?.toLowerCase().includes(search.toLowerCase()) ||
+      o.lead?.name?.toLowerCase().includes(search.toLowerCase()) ||
+      o.lead?.companyName?.toLowerCase().includes(search.toLowerCase()) ||
+      o.designer?.name?.toLowerCase().includes(search.toLowerCase());
+    const matchesExpo = !expoFilter || (o.exhibitionName || '').trim() === expoFilter;
+    const matchesDesigner = !designerFilter || String(o.designer?.id || '') === String(designerFilter);
+    return matchesSearch && matchesExpo && matchesDesigner;
+  });
 
   return (
     <AppLayout>
@@ -355,24 +376,63 @@ const CompletedModelsPage = () => {
         </div>
       </div>
 
-      {/* Search */}
-      <div style={{ marginBottom: 16 }}>
+      {/* Search & Filters (Expo + Designer) */}
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 16 }}>
         <input
           type="text"
-          placeholder="Search by company, exhibition or client name..."
+          placeholder="Search by company, exhibition, client or designer..."
           value={search}
           onChange={e => setSearch(e.target.value)}
           style={{
-            width: '100%', maxWidth: 420, padding: '10px 16px',
+            flex: '1 1 260px', maxWidth: 360, padding: '10px 14px',
             background: 'var(--bg-input, rgba(255,255,255,0.04))',
             border: '1.5px solid var(--border)', borderRadius: 10,
             color: 'var(--text-primary)', fontSize: '0.875rem', outline: 'none',
             boxSizing: 'border-box'
           }}
         />
+        <select
+          value={expoFilter}
+          onChange={e => setExpoFilter(e.target.value)}
+          style={{
+            minWidth: 200, padding: '10px 14px',
+            background: 'var(--bg-card)',
+            border: '1.5px solid var(--border)', borderRadius: 10,
+            color: 'var(--text-primary)', fontSize: '0.875rem', outline: 'none', cursor: 'pointer'
+          }}
+        >
+          <option value="">All Expos ({uniqueExpos.length})</option>
+          {uniqueExpos.map(ex => (
+            <option key={ex} value={ex}>{ex}</option>
+          ))}
+        </select>
+        <select
+          value={designerFilter}
+          onChange={e => setDesignerFilter(e.target.value)}
+          style={{
+            minWidth: 190, padding: '10px 14px',
+            background: 'var(--bg-card)',
+            border: '1.5px solid var(--border)', borderRadius: 10,
+            color: 'var(--text-primary)', fontSize: '0.875rem', outline: 'none', cursor: 'pointer'
+          }}
+        >
+          <option value="">All Designers ({uniqueDesigners.length})</option>
+          {uniqueDesigners.map(([id, name]) => (
+            <option key={id} value={id}>{name}</option>
+          ))}
+        </select>
+        {(search || expoFilter || designerFilter) && (
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => { setSearch(''); setExpoFilter(''); setDesignerFilter(''); }}
+          >
+            <RiCloseLine /> Clear
+          </button>
+        )}
       </div>
 
-      {/* Grid of completed model cards */}
+      {/* Table of completed models */}
       {loading ? (
         <div style={{ textAlign: 'center', padding: '60px 0' }}>
           <div className="spinner" style={{ margin: '0 auto 12px' }} />
@@ -382,130 +442,101 @@ const CompletedModelsPage = () => {
         <div style={{ textAlign: 'center', padding: '60px 20px' }}>
           <div style={{ fontSize: '3.5rem', marginBottom: 12 }}>✅</div>
           <div style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: 8 }}>
-            {search ? 'No results found' : 'No completed designs yet'}
+            {(search || expoFilter || designerFilter) ? 'No results found' : 'No completed designs yet'}
           </div>
           <div style={{ color: 'var(--text-secondary)' }}>
-            {search ? 'Try a different search term.' : 'Designs marked as completed will appear here.'}
+            {(search || expoFilter || designerFilter) ? 'Try clearing or changing your filters.' : 'Designs marked as completed will appear here.'}
           </div>
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 300px), 1fr))', gap: 18 }}>
-          {filtered.map(order => {
-            const completedFiles = Array.isArray(order.completedFiles) && order.completedFiles.length > 0
-              ? order.completedFiles
-              : (order.completedModelUrl ? [{ url: order.completedModelUrl, name: 'Completed Model' }] : []);
-            const modelUrl = getFileUrl(order.completedModelUrl);
-            const refUrl = getFileUrl(order.requirementDocUrl || order.referenceImageUrl);
-            const imageFile = completedFiles.find(f => /\.(jpe?g|png|gif|webp)$/i.test(f.url || f.name));
-            const videoFile = completedFiles.find(f => /\.mp4$/i.test(f.url || f.name));
-            const isImage = !!imageFile || (modelUrl && /\.(jpg|jpeg|png|gif|webp)$/i.test(order.completedModelUrl));
-            const displayImg = imageFile ? getFileUrl(imageFile.url) : modelUrl;
-
-            return (
-              <div key={order.id} className="card" style={{ padding: 0, overflow: 'hidden', cursor: 'pointer', transition: 'transform 0.15s, box-shadow 0.15s' }}
-                onClick={() => setSelectedOrder(order)}
-                onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 12px 32px rgba(0,0,0,0.3)'; }}
-                onMouseLeave={e => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = ''; }}>
-                {/* Model Thumbnail */}
-                <div style={{ height: 180, background: 'rgba(16,185,129,0.05)', display: 'flex', alignItems: 'center', justifyContent: 'center', borderBottom: '1px solid var(--border)', position: 'relative', overflow: 'hidden' }}>
-                  {isImage ? (
-                    <img src={displayImg} alt="Design" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  ) : videoFile ? (
-                    <div style={{ textAlign: 'center' }}>
-                      <RiVideoLine style={{ fontSize: '3.2rem', color: '#ef4444', display: 'block', margin: '0 auto 6px' }} />
-                      <div style={{ fontSize: '0.78rem', color: '#ef4444', fontWeight: 700 }}>MP4 Video Walkthrough</div>
-                    </div>
-                  ) : completedFiles.length > 0 ? (
-                    <div style={{ textAlign: 'center' }}>
-                      <RiFolderZipLine style={{ fontSize: '3rem', color: '#10b981', display: 'block', margin: '0 auto 6px' }} />
-                      <div style={{ fontSize: '0.75rem', color: '#10b981', fontWeight: 600 }}>Design Files ({completedFiles.length})</div>
-                    </div>
-                  ) : refUrl && /\.(jpg|jpeg|png|gif|webp)$/i.test(refUrl) ? (
-                    <>
-                      <img
-                        src={refUrl}
-                        alt="Reference"
-                        style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: 0.7 }}
-                      />
-                      <div style={{ position: 'absolute', bottom: 8, left: 8, background: 'rgba(129,140,248,0.9)', color: '#fff', borderRadius: 5, padding: '2px 7px', fontSize: '0.65rem', fontWeight: 700 }}>📎 Ref Image</div>
-                    </>
-                  ) : refUrl ? (
-                    <div style={{ textAlign: 'center' }}>
-                      <RiFileImageLine style={{ fontSize: '3rem', color: '#818cf8', display: 'block', margin: '0 auto 6px' }} />
-                      <div style={{ fontSize: '0.75rem', color: '#818cf8', fontWeight: 600 }}>Reference File</div>
-                    </div>
-                  ) : (
-                    <div style={{ textAlign: 'center' }}>
-                      <RiPaletteLine style={{ fontSize: '3rem', color: 'var(--text-muted)', display: 'block', margin: '0 auto 6px' }} />
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>No model file</div>
-                    </div>
-                  )}
-
-                  {/* Completed file count badge on top left */}
-                  {completedFiles.length > 0 && (
-                    <div style={{ position: 'absolute', top: 10, left: 10, background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(4px)', color: '#fff', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 6, padding: '2px 8px', fontSize: '0.68rem', fontWeight: 700 }}>
-                      📁 {completedFiles.length} {completedFiles.length === 1 ? 'file' : 'files'}
-                    </div>
-                  )}
-
-                  {/* Completed badge */}
-                  <div style={{ position: 'absolute', top: 10, right: 10, background: 'rgba(16,185,129,0.9)', color: '#fff', borderRadius: 6, padding: '2px 8px', fontSize: '0.68rem', fontWeight: 700 }}>
-                    ✅ Done
-                  </div>
-                </div>
-
-                {/* Card Body */}
-                <div style={{ padding: '14px 16px' }}>
-                  <div style={{ fontWeight: 800, color: 'var(--text-primary)', fontSize: '0.95rem', marginBottom: 4 }}>
-                    {order.companyName}
-                  </div>
-                  {order.exhibitionName && (
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 5, marginBottom: 8 }}>
-                      <RiCalendarLine /> {order.exhibitionName}
-                    </div>
-                  )}
-
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
-                    {order.stallSize && (
-                      <span style={{ fontSize: '0.7rem', background: 'rgba(129,140,248,0.1)', color: '#818cf8', border: '1px solid rgba(129,140,248,0.2)', borderRadius: 5, padding: '2px 7px', fontWeight: 600 }}>
-                        📐 {order.stallSize}
-                      </span>
-                    )}
-                    {order.sidesOpen && (
-                      <span style={{ fontSize: '0.7rem', background: 'rgba(245,158,11,0.1)', color: '#f59e0b', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 5, padding: '2px 7px', fontWeight: 600 }}>
-                        🚪 {order.sidesOpen} sides
-                      </span>
-                    )}
-                  </div>
-
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 110px), 1fr))', gap: 8, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
-                    <div>
-                      <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>Completed</div>
-                      <div style={{ fontSize: '0.78rem', color: '#10b981', fontWeight: 700 }}>
-                        {order.completedAt ? new Date(order.completedAt).toLocaleDateString('en-IN') : '—'}
-                      </div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>Designer</div>
-                      <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-                        {order.designer?.name || '—'}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Footer */}
-                <div style={{ padding: '10px 16px', borderTop: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'rgba(255,255,255,0.015)' }}>
-                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                    {order.lead ? (order.lead.name || order.lead.companyName) : 'No lead linked'}
-                  </span>
-                  <button className="btn btn-sm btn-outline" onClick={e => { e.stopPropagation(); setSelectedOrder(order); }} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <RiEyeLine /> View
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+        <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+          <div className="table-container" style={{ overflowX: 'auto' }}>
+            <table className="table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr>
+                  <th style={{ width: 50 }}>#</th>
+                  <th>Company / Client</th>
+                  <th>Exhibition (Expo)</th>
+                  <th>Stall Size / Sides</th>
+                  <th>Designer</th>
+                  <th>Completed Date</th>
+                  <th>Files</th>
+                  <th style={{ textAlign: 'right' }}>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((order, idx) => {
+                  const completedFiles = Array.isArray(order.completedFiles) && order.completedFiles.length > 0
+                    ? order.completedFiles
+                    : (order.completedModelUrl ? [{ url: order.completedModelUrl, name: 'Completed Model' }] : []);
+                  return (
+                    <tr
+                      key={order.id}
+                      onClick={() => setSelectedOrder(order)}
+                      style={{ cursor: 'pointer' }}
+                    >
+                      <td style={{ color: 'var(--text-muted)', fontWeight: 600 }}>{idx + 1}</td>
+                      <td>
+                        <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{order.companyName || '—'}</div>
+                        {order.lead && (
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                            {order.lead.name || order.lead.companyName}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        {order.exhibitionName ? (
+                          <span style={{ fontSize: '0.82rem', color: 'var(--text-primary)', fontWeight: 600 }}>
+                            {order.exhibitionName}
+                          </span>
+                        ) : <span style={{ color: 'var(--text-muted)' }}>—</span>}
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {order.stallSize && (
+                            <span style={{ fontSize: '0.72rem', background: 'rgba(129,140,248,0.12)', color: '#818cf8', border: '1px solid rgba(129,140,248,0.25)', borderRadius: 5, padding: '2px 7px', fontWeight: 600 }}>
+                              {order.stallSize}
+                            </span>
+                          )}
+                          {order.sidesOpen && (
+                            <span style={{ fontSize: '0.72rem', background: 'rgba(245,158,11,0.12)', color: '#f59e0b', border: '1px solid rgba(245,158,11,0.25)', borderRadius: 5, padding: '2px 7px', fontWeight: 600 }}>
+                              {order.sidesOpen} sides
+                            </span>
+                          )}
+                          {!order.stallSize && !order.sidesOpen && <span style={{ color: 'var(--text-muted)' }}>—</span>}
+                        </div>
+                      </td>
+                      <td>
+                        <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
+                          {order.designer?.name || '—'}
+                        </span>
+                      </td>
+                      <td>
+                        <span style={{ color: '#10b981', fontWeight: 700, fontSize: '0.82rem' }}>
+                          {order.completedAt ? new Date(order.completedAt).toLocaleDateString('en-IN') : '—'}
+                        </span>
+                      </td>
+                      <td>
+                        <span className="badge badge-success" style={{ fontSize: '0.72rem' }}>
+                          📁 {completedFiles.length} {completedFiles.length === 1 ? 'file' : 'files'}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline"
+                          onClick={e => { e.stopPropagation(); setSelectedOrder(order); }}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                        >
+                          <RiEyeLine /> View
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

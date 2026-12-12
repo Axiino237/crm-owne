@@ -7,7 +7,7 @@ import {
   RiUpload2Line, RiDownloadLine, RiCheckboxLine, RiCheckboxBlankLine,
   RiDeleteBin5Line, RiFileExcelLine, RiCheckboxMultipleLine, RiEyeLine, RiDraftLine,
   RiCalendarLine, RiBuilding2Line, RiUserLine,
-  RiSettings4Line, RiCodeSSlashLine, RiApps2Line, RiAddLine, RiCheckLine
+  RiSettings4Line, RiCodeSSlashLine, RiApps2Line, RiAddLine, RiCheckLine, RiTimeLine
 } from 'react-icons/ri';
 import AppLayout from '../../components/AppLayout';
 import ConfirmModal from '../../components/ConfirmModal';
@@ -195,7 +195,7 @@ const CompanyLeadFieldsModal = ({ companies, activeCompanyId, onClose, onUpdated
     }
     setJsonText(JSON.stringify(preset, null, 2));
     setParseError('');
-    toast.success(`Loaded ${type === 'expo' ? 'The First Step Solutions' : 'Axiino'} Preset!`);
+    toast.success(`Loaded ${type === 'expo' ? 'Exhibition / Stall' : 'Software / IT'} Preset!`);
   };
 
   const handleAddFieldVisual = (e) => {
@@ -309,7 +309,7 @@ const CompanyLeadFieldsModal = ({ companies, activeCompanyId, onClose, onUpdated
                 type="button"
                 className="btn btn-xs btn-outline"
                 onClick={() => loadPreset('expo')}
-                title="Load The First Step Solutions Exhibition Stall schema"
+                title="Load Exhibition Stall schema"
               >
                 🏭 Stall Schema
               </button>
@@ -317,7 +317,7 @@ const CompanyLeadFieldsModal = ({ companies, activeCompanyId, onClose, onUpdated
                 type="button"
                 className="btn btn-xs btn-outline"
                 onClick={() => loadPreset('software')}
-                title="Load Axiino Software Development schema"
+                title="Load Software / IT schema"
               >
                 🚀 Software Schema
               </button>
@@ -912,8 +912,8 @@ const LeadModal = ({ lead, users, companies = [], defaultCompanyId = '', onClose
               </div>
             )}
 
-            {/* Standard Expo Fields for Exhibition Company or if expo is populated */}
-            {(!selectedCompany || !selectedCompany.name.toLowerCase().includes('axiino') || form.expoName) && (
+            {/* Standard Expo Fields (shown if company has Design/Expo enabled or expoName is populated) */}
+            {(!selectedCompany || !Array.isArray(selectedCompany.enabledModules) || selectedCompany.enabledModules.includes('design') || form.expoName) && (
               <>
                 <div><label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>Expo Type</label>
                   <input style={inputStyle} value={form.expoType} onChange={e => set('expoType', e.target.value)} placeholder="e.g. Social Media, Cold Call" /></div>
@@ -1513,7 +1513,44 @@ const ViewLeadModal = ({ lead, companies = [], onClose }) => {
             </div>
           </div>
         </div>
-        <div style={{ marginTop: 20, textAlign: 'right' }}>
+        <div style={{ marginTop: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {lead.phone && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ background: 'rgba(16, 185, 129, 0.14)', borderColor: 'rgba(16, 185, 129, 0.35)', color: '#34d399', fontSize: '0.8rem' }}
+                onClick={() => {
+                  const digits = String(lead.phone).replace(/\D/g, '');
+                  const phone = digits.length === 10 ? `91${digits}` : digits;
+                  const msg = encodeURIComponent(`Hello ${lead.name || lead.companyName || ''}, following up regarding your inquiry with us.`);
+                  window.open(`https://wa.me/${phone}?text=${msg}`, '_blank', 'noopener,noreferrer');
+                }}
+              >
+                💬 WhatsApp
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ background: 'rgba(129, 140, 248, 0.14)', borderColor: 'rgba(129, 140, 248, 0.35)', color: '#a5b4fc', fontSize: '0.8rem' }}
+              onClick={async () => {
+                try {
+                  const res = await api.post('/esign/create', { leadId: lead.id });
+                  if (res.data?.signPath) {
+                    const url = `${window.location.origin}${res.data.signPath}`;
+                    await navigator.clipboard.writeText(url).catch(() => {});
+                    toast.success('E-Sign link copied! Opening preview...');
+                    window.open(url, '_blank', 'noopener,noreferrer');
+                  }
+                } catch (err) {
+                  toast.error(err.response?.data?.message || 'Failed to create E-Sign link');
+                }
+              }}
+            >
+              ✍️ Send E-Sign Link
+            </button>
+          </div>
           <button className="btn btn-primary" onClick={onClose}>Close</button>
         </div>
       </div>
@@ -1800,6 +1837,9 @@ const LeadsPage = () => {
   }, [fetchCompanies, fetchExpos]);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [followUpStartDate, setFollowUpStartDate] = useState('');
+  const [followUpEndDate, setFollowUpEndDate] = useState('');
+  const [openDatePopover, setOpenDatePopover] = useState(null); // 'upload' | 'followup' | null
   const [assignedToFilter, setAssignedToFilter] = useState('');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
@@ -1854,6 +1894,8 @@ const LeadsPage = () => {
       if (assignedToFilter) params.set('assignedTo', assignedToFilter);
       if (startDate) params.set('startDate', startDate);
       if (endDate) params.set('endDate', endDate);
+      if (followUpStartDate) params.set('followUpStartDate', followUpStartDate);
+      if (followUpEndDate) params.set('followUpEndDate', followUpEndDate);
       const res = await api.get(`/leads?${params}`);
       setLeads(res.data.leads || []);
       setTotal(res.data.total || 0);
@@ -1869,7 +1911,7 @@ const LeadsPage = () => {
       }
     } catch { toast.error('Failed to load leads'); }
     setLoading(false);
-  }, [page, limit, search, statusFilter, expoNameFilter, assignedToFilter, startDate, endDate, selectedCompanyId, canSwitchCompany, user?.companyId]);
+  }, [page, limit, search, statusFilter, expoNameFilter, assignedToFilter, startDate, endDate, followUpStartDate, followUpEndDate, selectedCompanyId, canSwitchCompany, user?.companyId]);
 
 
   const fetchUsers = useCallback(async () => {
@@ -2316,154 +2358,262 @@ const LeadsPage = () => {
             )}
           </div>
 
-          {/* 5. Upload From Date Filter */}
-          <div style={{
-            position: 'relative',
-            display: 'flex',
-            alignItems: 'center',
-            background: 'var(--bg-secondary)',
-            border: startDate ? '1px solid var(--accent)' : '1px solid var(--border)',
-            borderRadius: 10,
-            padding: '5px 12px 5px 36px',
-            minHeight: 42,
-            transition: 'var(--transition)'
-          }}>
-            <RiCalendarLine style={{
-              position: 'absolute',
-              left: 12,
-              color: startDate ? 'var(--accent)' : 'var(--text-muted)',
-              fontSize: '1.05rem',
-              pointerEvents: 'none',
-              zIndex: 1
-            }} />
-            <div style={{ display: 'flex', flexDirection: 'column', width: '100%', overflow: 'hidden' }}>
-              <span style={{
-                fontSize: '0.625rem',
-                fontWeight: 700,
-                color: startDate ? 'var(--accent)' : 'var(--text-muted)',
-                textTransform: 'uppercase',
-                letterSpacing: '0.5px',
-                lineHeight: 1,
-                marginBottom: 2
-              }}>
-                From Date
-              </span>
-              <input
-                type="date"
-                title="Filter by Upload From Date"
-                value={startDate}
-                onChange={e => { setStartDate(e.target.value); setPage(1); }}
-                onClick={e => { if (e.target.showPicker) { try { e.target.showPicker(); } catch (_) {} } }}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: startDate ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  fontSize: '0.8125rem',
-                  outline: 'none',
-                  cursor: 'pointer',
-                  width: '100%',
-                  colorScheme: 'dark',
-                  padding: 0
-                }}
-              />
-            </div>
-            {startDate && (
-              <button
-                type="button"
-                onClick={() => { setStartDate(''); setPage(1); }}
-                title="Clear From Date"
-                style={{
-                  position: 'absolute',
-                  right: 8,
-                  background: 'none',
-                  border: 'none',
-                  color: 'var(--text-muted)',
-                  cursor: 'pointer',
-                  padding: 2,
-                  display: 'flex',
-                  alignItems: 'center'
-                }}
-              >
-                <RiCloseLine />
-              </button>
-            )}
-          </div>
+          {/* 5 & 6. Compact Single-Button Date Filters (Upload Date + Follow-up Date) */}
+          {[
+            {
+              key: 'upload',
+              label: 'Upload Date',
+              icon: <RiCalendarLine style={{ fontSize: '1rem' }} />,
+              from: startDate,
+              to: endDate,
+              setFrom: setStartDate,
+              setTo: setEndDate,
+              presets: ['today', 'yesterday', 'week', 'month']
+            },
+            {
+              key: 'followup',
+              label: 'Follow-up Date',
+              icon: <RiTimeLine style={{ fontSize: '1rem' }} />,
+              from: followUpStartDate,
+              to: followUpEndDate,
+              setFrom: setFollowUpStartDate,
+              setTo: setFollowUpEndDate,
+              presets: ['today', 'tomorrow', 'week', 'month']
+            }
+          ].map(df => {
+            const hasVal = Boolean(df.from || df.to);
+            const isOpen = openDatePopover === df.key;
+            const fmtShort = (dStr) => {
+              if (!dStr) return '';
+              const d = new Date(`${dStr}T00:00:00`);
+              return isNaN(d.getTime()) ? dStr : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+            };
+            const summaryText = hasVal
+              ? (df.from && df.to
+                ? (df.from === df.to ? fmtShort(df.from) : `${fmtShort(df.from)} – ${fmtShort(df.to)}`)
+                : (df.from ? `From ${fmtShort(df.from)}` : `Until ${fmtShort(df.to)}`))
+              : df.label;
 
-          {/* 6. Upload To Date Filter */}
-          <div style={{
-            position: 'relative',
-            display: 'flex',
-            alignItems: 'center',
-            background: 'var(--bg-secondary)',
-            border: endDate ? '1px solid var(--accent)' : '1px solid var(--border)',
-            borderRadius: 10,
-            padding: '5px 12px 5px 36px',
-            minHeight: 42,
-            transition: 'var(--transition)'
-          }}>
-            <RiCalendarLine style={{
-              position: 'absolute',
-              left: 12,
-              color: endDate ? 'var(--accent)' : 'var(--text-muted)',
-              fontSize: '1.05rem',
-              pointerEvents: 'none',
-              zIndex: 1
-            }} />
-            <div style={{ display: 'flex', flexDirection: 'column', width: '100%', overflow: 'hidden' }}>
-              <span style={{
-                fontSize: '0.625rem',
-                fontWeight: 700,
-                color: endDate ? 'var(--accent)' : 'var(--text-muted)',
-                textTransform: 'uppercase',
-                letterSpacing: '0.5px',
-                lineHeight: 1,
-                marginBottom: 2
-              }}>
-                To Date
-              </span>
-              <input
-                type="date"
-                title="Filter by Upload To Date"
-                value={endDate}
-                onChange={e => { setEndDate(e.target.value); setPage(1); }}
-                onClick={e => { if (e.target.showPicker) { try { e.target.showPicker(); } catch (_) {} } }}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: endDate ? 'var(--text-primary)' : 'var(--text-secondary)',
+            const applyPreset = (preset) => {
+              const now = new Date();
+              const toISO = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+              if (preset === 'today') {
+                const s = toISO(now);
+                df.setFrom(s); df.setTo(s);
+              } else if (preset === 'yesterday') {
+                const y = new Date(now); y.setDate(y.getDate() - 1);
+                const s = toISO(y);
+                df.setFrom(s); df.setTo(s);
+              } else if (preset === 'tomorrow') {
+                const t = new Date(now); t.setDate(t.getDate() + 1);
+                const s = toISO(t);
+                df.setFrom(s); df.setTo(s);
+              } else if (preset === 'week') {
+                const start = new Date(now); start.setDate(now.getDate() - now.getDay());
+                const end = new Date(start); end.setDate(start.getDate() + 6);
+                df.setFrom(toISO(start)); df.setTo(toISO(end));
+              } else if (preset === 'month') {
+                const start = new Date(now.getFullYear(), now.getMonth(), 1);
+                const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+                df.setFrom(toISO(start)); df.setTo(toISO(end));
+              }
+              setPage(1);
+              setOpenDatePopover(null);
+            };
+
+            return (
+              <div key={df.key} style={{ position: 'relative' }}>
+                <div style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  background: hasVal ? 'rgba(99, 102, 241, 0.14)' : 'var(--bg-secondary)',
+                  border: hasVal || isOpen ? '1px solid var(--accent)' : '1px solid var(--border)',
+                  borderRadius: 10,
+                  padding: hasVal ? '0 8px 0 12px' : '0 12px',
+                  minHeight: 42,
+                  color: hasVal ? 'var(--accent)' : 'var(--text-secondary)',
                   fontSize: '0.8125rem',
-                  outline: 'none',
+                  fontWeight: 600,
                   cursor: 'pointer',
-                  width: '100%',
-                  colorScheme: 'dark',
-                  padding: 0
-                }}
-              />
-            </div>
-            {endDate && (
-              <button
-                type="button"
-                onClick={() => { setEndDate(''); setPage(1); }}
-                title="Clear To Date"
-                style={{
-                  position: 'absolute',
-                  right: 8,
-                  background: 'none',
-                  border: 'none',
-                  color: 'var(--text-muted)',
-                  cursor: 'pointer',
-                  padding: 2,
-                  display: 'flex',
-                  alignItems: 'center'
-                }}
-              >
-                <RiCloseLine />
-              </button>
-            )}
-          </div>
+                  whiteSpace: 'nowrap',
+                  transition: 'var(--transition)'
+                }}>
+                  <button
+                    type="button"
+                    onClick={() => setOpenDatePopover(isOpen ? null : df.key)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 7,
+                      background: 'none',
+                      border: 'none',
+                      color: 'inherit',
+                      font: 'inherit',
+                      cursor: 'pointer',
+                      padding: '8px 0'
+                    }}
+                  >
+                    {df.icon}
+                    <span>{summaryText}</span>
+                  </button>
+                  {hasVal && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        df.setFrom('');
+                        df.setTo('');
+                        setPage(1);
+                      }}
+                      title={`Clear ${df.label}`}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: 'var(--text-muted)',
+                        cursor: 'pointer',
+                        padding: 3,
+                        display: 'flex',
+                        alignItems: 'center'
+                      }}
+                    >
+                      <RiCloseLine />
+                    </button>
+                  )}
+                </div>
+
+                {isOpen && (
+                  <>
+                    <div
+                      onClick={() => setOpenDatePopover(null)}
+                      style={{ position: 'fixed', inset: 0, zIndex: 99 }}
+                    />
+                    <div style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 8px)',
+                      left: 0,
+                      zIndex: 100,
+                      width: 290,
+                      background: 'var(--bg-card, #111827)',
+                      border: '1px solid var(--border)',
+                      borderRadius: 12,
+                      padding: 14,
+                      boxShadow: '0 12px 32px rgba(0, 0, 0, 0.45)'
+                    }}>
+                      <div style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span>{df.label} Range</span>
+                        <button type="button" onClick={() => setOpenDatePopover(null)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                          <RiCloseLine />
+                        </button>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+                        {df.presets.map(p => (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => applyPreset(p)}
+                            style={{
+                              background: 'rgba(129, 140, 248, 0.12)',
+                              border: '1px solid rgba(129, 140, 248, 0.25)',
+                              color: '#a5b4fc',
+                              borderRadius: 6,
+                              padding: '4px 8px',
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              textTransform: 'capitalize'
+                            }}
+                          >
+                            {p === 'week' ? 'This Week' : p === 'month' ? 'This Month' : p}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700, marginBottom: 4 }}>START DATE</label>
+                          <input
+                            type="date"
+                            value={df.from}
+                            onChange={e => { df.setFrom(e.target.value); setPage(1); }}
+                            style={{
+                              width: '100%',
+                              background: 'var(--bg-secondary)',
+                              border: '1px solid var(--border)',
+                              borderRadius: 8,
+                              padding: '6px 8px',
+                              color: 'var(--text-primary)',
+                              fontSize: '0.78rem',
+                              colorScheme: 'dark'
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700, marginBottom: 4 }}>END DATE</label>
+                          <input
+                            type="date"
+                            value={df.to}
+                            onChange={e => { df.setTo(e.target.value); setPage(1); }}
+                            style={{
+                              width: '100%',
+                              background: 'var(--bg-secondary)',
+                              border: '1px solid var(--border)',
+                              borderRadius: 8,
+                              padding: '6px 8px',
+                              color: 'var(--text-primary)',
+                              fontSize: '0.78rem',
+                              colorScheme: 'dark'
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                        <button
+                          type="button"
+                          onClick={() => { df.setFrom(''); df.setTo(''); setPage(1); setOpenDatePopover(null); }}
+                          style={{
+                            flex: 1,
+                            background: 'rgba(239, 68, 68, 0.1)',
+                            border: '1px solid rgba(239, 68, 68, 0.3)',
+                            color: '#f87171',
+                            borderRadius: 8,
+                            padding: '6px 10px',
+                            fontSize: '0.76rem',
+                            fontWeight: 700,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Clear
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setOpenDatePopover(null)}
+                          style={{
+                            flex: 1,
+                            background: 'var(--accent-gradient, linear-gradient(135deg, #4f46e5, #818cf8))',
+                            border: 'none',
+                            color: '#fff',
+                            borderRadius: 8,
+                            padding: '6px 10px',
+                            fontSize: '0.76rem',
+                            fontWeight: 700,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Done
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })}
 
           {/* 7. Reset All Button */}
-          {(search || statusFilter || expoNameFilter || assignedToFilter || startDate || endDate) && (
+          {(search || statusFilter || expoNameFilter || assignedToFilter || startDate || endDate || followUpStartDate || followUpEndDate) && (
             <button
               type="button"
               onClick={() => {
@@ -2473,6 +2623,8 @@ const LeadsPage = () => {
                 setAssignedToFilter('');
                 setStartDate('');
                 setEndDate('');
+                setFollowUpStartDate('');
+                setFollowUpEndDate('');
                 setPage(1);
               }}
               style={{

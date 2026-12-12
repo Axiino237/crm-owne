@@ -18,6 +18,9 @@ const AttendanceRegularization = require('./AttendanceRegularization');
 const PushSubscription = require('./PushSubscription');
 const Expo = require('./Expo');
 const LeadStatus = require('./LeadStatus');
+const Plan = require('./Plan');
+const Subscription = require('./Subscription');
+const DocumentSignature = require('./DocumentSignature');
 
 // ---- Associations ----
 
@@ -103,6 +106,12 @@ ChatMessage.belongsTo(Company, { foreignKey: 'companyId', constraints: false });
 PushSubscription.belongsTo(User, { foreignKey: 'userId', as: 'user', onDelete: 'CASCADE' });
 User.hasMany(PushSubscription, { foreignKey: 'userId', as: 'pushSubscriptions', onDelete: 'CASCADE' });
 
+// Organization <-> Subscription <-> Plan (SaaS Multi-Tenancy)
+Organization.hasOne(Subscription, { foreignKey: 'organizationId', as: 'subscription' });
+Subscription.belongsTo(Organization, { foreignKey: 'organizationId', as: 'organization' });
+Plan.hasMany(Subscription, { foreignKey: 'planId', as: 'subscriptions' });
+Subscription.belongsTo(Plan, { foreignKey: 'planId', as: 'plan' });
+
 module.exports = { 
-  User, Role, Permission, Organization, Company, Department, Lead, Project, DesignOrder, AuditLog, Attendance, LeaveRequest, AttendanceRegularization, Holiday, ChatServer, ChatMessage, PushSubscription, Expo, LeadStatus 
+  User, Role, Permission, Organization, Company, Department, Lead, Project, DesignOrder, AuditLog, Attendance, LeaveRequest, AttendanceRegularization, Holiday, ChatServer, ChatMessage, PushSubscription, Expo, LeadStatus, Plan, Subscription, DocumentSignature 
 };

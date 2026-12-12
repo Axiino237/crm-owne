@@ -191,14 +191,33 @@ router.get('/me', protect, async (req, res) => {
 // @route   PUT /api/auth/profile
 router.put('/profile', protect, async (req, res) => {
   try {
-    const { name, avatar, currentPassword, newPassword } = req.body;
-    const user = await User.findByPk(req.user.id);
+    const { name, avatar, currentPassword, newPassword, joiningDate } = req.body;
+    const user = await User.findByPk(req.user.id, {
+      include: [{ model: Role, as: 'role', attributes: ['id', 'level'] }]
+    });
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
     const updates = {};
     if (name) updates.name = name;
+
+    if (joiningDate !== undefined) {
+      const roleLevel = user.role?.level;
+      const isAdminUser = user.isSuperAdmin || ['super_admin', 'org_admin', 'company_admin'].includes(roleLevel);
+      let canEditJoining = isAdminUser;
+      if (!canEditJoining && user.roleId) {
+        const { Permission } = require('../models');
+        const perm = await Permission.findOne({
+          where: { roleId: user.roleId, module: 'uam', screen: 'profile-joining-date', canEdit: true }
+        });
+        if (perm) canEditJoining = true;
+      }
+      if (!canEditJoining) {
+        return res.status(403).json({ success: false, message: 'You do not have permission to edit Joining Date' });
+      }
+      updates.joiningDate = joiningDate || null;
+    }
     
     if (avatar !== undefined) {
       if (avatar === null || avatar === '') {

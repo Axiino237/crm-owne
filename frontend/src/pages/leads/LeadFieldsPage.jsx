@@ -177,7 +177,7 @@ const LeadFieldsPage = () => {
     const preset = PRESET_SCHEMAS[type] || [];
     setJsonText(JSON.stringify(preset, null, 2));
     setParseError('');
-    toast.success(`Loaded ${type === 'expo' ? 'The First Step Solutions (Stall)' : 'Axiino (Software)'} preset!`);
+    toast.success(`Loaded ${type === 'expo' ? 'Exhibition / Stall' : 'Software / IT'} preset!`);
   };
 
   const handleAddField = (e) => {

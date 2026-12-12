@@ -35,11 +35,13 @@ const HomeRedirect = () => {
       </div>
     );
   }
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <LandingPage />;
   return <Navigate to={getFirstAuthorizedPath()} replace />;
 };
 
 // Pages
+import LandingPage from './pages/LandingPage';
+import PublicESignPage from './pages/PublicESignPage';
 import LoginPage from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import UsersPage from './pages/uam/UsersPage';
@@ -67,6 +69,8 @@ import ChatPage from './pages/chat/ChatPage';
 import ChatSettingsPage from './pages/chat/ChatSettingsPage';
 import ProfilePage from './pages/ProfilePage';
 import StaffSummaryPage from './pages/hr/StaffSummaryPage';
+import PayslipPage from './pages/hr/PayslipPage';
+import SaasConsolePage from './pages/saas/SaasConsolePage';
 import LeaderboardPage from './pages/LeaderboardPage';
 
 const App = () => {
@@ -94,6 +98,8 @@ const App = () => {
         <ErrorBoundary>
           <Routes>
           {/* Public Routes */}
+          <Route path="/welcome" element={<LandingPage />} />
+          <Route path="/sign/:token" element={<PublicESignPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/unauthorized" element={<Unauthorized />} />
 
@@ -268,6 +274,13 @@ const App = () => {
             </ProtectedRoute>
           } />
 
+          {/* Employee Payslips */}
+          <Route path="/payslips" element={
+            <ProtectedRoute module="attendance" screen={['attendance-payslip', 'attendance-payslip-team', 'attendance-payslip-all']} action="canView">
+              <PayslipPage />
+            </ProtectedRoute>
+          } />
+
           {/* Chat room */}
           <Route path="/chat" element={
             <ProtectedRoute module="chat" screen="chat-room" action="canView">
@@ -279,6 +292,20 @@ const App = () => {
           <Route path="/chat-settings" element={
             <ProtectedRoute module="chat" screen="chat-workspaces" action="canView">
               <ChatSettingsPage />
+            </ProtectedRoute>
+          } />
+
+          {/* SaaS Plan & Billing */}
+          <Route path="/saas-billing" element={
+            <ProtectedRoute module="saas" screen="saas-billing" action="canView">
+              <SaasConsolePage mode="billing" />
+            </ProtectedRoute>
+          } />
+
+          {/* Platform SaaS Tenants (Super Admin) */}
+          <Route path="/saas-tenants" element={
+            <ProtectedRoute superAdminOnly={true} module="saas" screen="saas-tenants" action="canView">
+              <SaasConsolePage mode="tenants" />
             </ProtectedRoute>
           } />
 

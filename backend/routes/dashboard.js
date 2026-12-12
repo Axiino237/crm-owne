@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { Lead, Project, User, DesignOrder, Department, Role, Permission, Attendance } = require('../models');
+const { Lead, Project, User, DesignOrder, Department, Role, Permission, Attendance, Company } = require('../models');
 const { protect } = require('../middleware/auth');
 const { sequelize } = require('../config/db');
 const { Op } = require('sequelize');
@@ -444,6 +444,7 @@ router.get('/stats', async (req, res) => {
       financeStats,
       pendingBalanceDealsCount,
       monthlyData,
+      yearlyData,
       recentLeads,
       recentConvertedLeads,
       topSalesGroup,
@@ -528,12 +529,32 @@ router.get('/stats', async (req, res) => {
             ),
             'revenue'
           ],
+          [sequelize.fn('SUM', sequelize.fn('COALESCE', sequelize.col('value'), 0)), 'baseRevenue'],
           [sequelize.fn('SUM', sequelize.fn('COALESCE', sequelize.col('vendorPaidAmount'), 0)), 'deductions'],
           [sequelize.fn('COUNT', sequelize.col('id')), 'dealsCount']
         ],
         where: monthlyTrendWhere,
         group: [sequelize.fn('date_trunc', 'month', sequelize.col('createdAt'))],
         order: [[sequelize.fn('date_trunc', 'month', sequelize.col('createdAt')), 'ASC']],
+        raw: true
+      }),
+      Lead.findAll({
+        attributes: [
+          [sequelize.fn('date_trunc', 'year', sequelize.col('createdAt')), 'year'],
+          [
+            sequelize.fn(
+              'SUM',
+              sequelize.fn('COALESCE', sequelize.col('totalValue'), sequelize.col('value'), 0)
+            ),
+            'revenue'
+          ],
+          [sequelize.fn('SUM', sequelize.fn('COALESCE', sequelize.col('value'), 0)), 'baseRevenue'],
+          [sequelize.fn('SUM', sequelize.fn('COALESCE', sequelize.col('vendorPaidAmount'), 0)), 'deductions'],
+          [sequelize.fn('COUNT', sequelize.col('id')), 'dealsCount']
+        ],
+        where: monthlyTrendWhere,
+        group: [sequelize.fn('date_trunc', 'year', sequelize.col('createdAt'))],
+        order: [[sequelize.fn('date_trunc', 'year', sequelize.col('createdAt')), 'ASC']],
         raw: true
       }),
       Lead.findAll({
@@ -631,6 +652,7 @@ router.get('/stats', async (req, res) => {
 
     const monthlyList = (monthlyData || []).map(m => {
       const rev = parseFloat(m.revenue || 0);
+      const baseRev = parseFloat(m.baseRevenue || 0);
       const ded = parseFloat(m.deductions || 0);
       const deals = parseInt(m.dealsCount, 10) || 0;
       let monthStr = 'Jan 2026';
@@ -638,7 +660,16 @@ router.get('/stats', async (req, res) => {
         const d = new Date(m.month);
         monthStr = !isNaN(d.getTime()) ? d.toLocaleString('en-US', { month: 'short', year: 'numeric' }) : String(m.month);
       }
-      return { month: monthStr, revenue: rev, deductions: ded, profit: Math.max(0, rev - ded), dealsCount: deals };
+      return { month: monthStr, revenue: rev, baseRevenue: baseRev, deductions: ded, profit: Math.max(0, baseRev - ded), dealsCount: deals };
+    });
+    const yearlyList = (yearlyData || []).map(y => {
+      const rev = parseFloat(y.revenue || 0);
+      const baseRev = parseFloat(y.baseRevenue || 0);
+      const ded = parseFloat(y.deductions || 0);
+      const deals = parseInt(y.dealsCount, 10) || 0;
+      const d = y.year ? new Date(y.year) : null;
+      const yearStr = d && !isNaN(d.getTime()) ? String(d.getFullYear()) : String(new Date().getFullYear());
+      return { year: yearStr, revenue: rev, baseRevenue: baseRev, deductions: ded, profit: Math.max(0, baseRev - ded), dealsCount: deals };
     });
     const perMonthProfit = totalProfit / Math.max(1, monthlyList.length);
     const perMonthSales = totalBaseRevenue / Math.max(1, monthlyList.length);
@@ -1017,7 +1048,8 @@ router.get('/stats', async (req, res) => {
         expenseRatio,
         perMonthProfit,
         perMonthSales,
-        monthlyData: monthlyList.length > 0 ? monthlyList : [{ month: 'Oct 2026', revenue: totalBaseRevenue, deductions: totalDeductions, profit: totalProfit }]
+        monthlyData: monthlyList.length > 0 ? monthlyList : [{ month: 'Oct 2026', revenue: totalBaseRevenue, deductions: totalDeductions, profit: totalProfit }],
+        yearlyData: yearlyList
       },
       attendance,
       topPerformers,
@@ -1076,27 +1108,41 @@ router.get('/leaderboard', async (req, res) => {
       performersDateClause = { [Op.between]: [pStart, pEnd] };
     }
 
-    const targetCompanyId = (!isSuper && req.user.companyId)
-      ? req.user.companyId
-      : (req.query.companyId && req.query.companyId !== 'all' ? req.query.companyId : (isSuper ? (req.query.companyId || null) : req.user.companyId));
+    const allowedCompanyIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+      ? req.user.companyIds
+      : (req.user.companyId ? [req.user.companyId] : []);
 
-    let companyStaffIds = null;
+    const requestedCompanyId = req.query.companyId;
+    let companyFilterClause = null;
     let currentCompany = null;
-    if (targetCompanyId) {
-      const companyStaff = await User.findAll({
-        where: { companyId: targetCompanyId, isActive: true },
-        attributes: ['id']
-      });
-      companyStaffIds = companyStaff.map(u => u.id);
-      currentCompany = await Company.findByPk(targetCompanyId, { attributes: ['id', 'name', 'code'] });
+
+    if (!isSuper) {
+      if (allowedCompanyIds.length === 0) {
+        companyFilterClause = '00000000-0000-0000-0000-000000000000';
+      } else if (requestedCompanyId && requestedCompanyId !== 'all') {
+        if (allowedCompanyIds.includes(requestedCompanyId)) {
+          companyFilterClause = requestedCompanyId;
+          currentCompany = await Company.findByPk(requestedCompanyId, { attributes: ['id', 'name', 'code'] });
+        } else {
+          companyFilterClause = '00000000-0000-0000-0000-000000000000';
+        }
+      } else {
+        companyFilterClause = { [Op.in]: allowedCompanyIds };
+        if (allowedCompanyIds.length === 1) {
+          currentCompany = await Company.findByPk(allowedCompanyIds[0], { attributes: ['id', 'name', 'code'] });
+        }
+      }
+    } else if (requestedCompanyId && requestedCompanyId !== 'all') {
+      companyFilterClause = requestedCompanyId;
+      currentCompany = await Company.findByPk(requestedCompanyId, { attributes: ['id', 'name', 'code'] });
     }
 
     const where = {
       status: { [Op.in]: ['converted', 'sales_closed'] },
-      assignedTo: companyStaffIds ? { [Op.in]: companyStaffIds } : { [Op.ne]: null }
+      assignedTo: { [Op.ne]: null }
     };
-    if (targetCompanyId && targetCompanyId !== 'all') {
-      where.companyId = targetCompanyId;
+    if (companyFilterClause) {
+      where.companyId = companyFilterClause;
     }
     if (!isSuper && req.user.organizationId) {
       where.organizationId = req.user.organizationId;
@@ -1130,12 +1176,24 @@ router.get('/leaderboard', async (req, res) => {
       raw: true
     });
 
+    const salesUserIds = salesGroup.map(g => g.assignedTo).filter(Boolean);
     const userWhere = { isActive: true };
     if (!isSuper && req.user.organizationId) {
       userWhere.organizationId = req.user.organizationId;
     }
-    if (targetCompanyId) {
-      userWhere.companyId = targetCompanyId;
+    if (companyFilterClause) {
+      const companyOr = [];
+      if (typeof companyFilterClause === 'string') {
+        companyOr.push({ companyId: companyFilterClause });
+        companyOr.push({ companyIds: { [Op.contains]: [companyFilterClause] } });
+      } else if (allowedCompanyIds.length > 0) {
+        companyOr.push({ companyId: companyFilterClause });
+        allowedCompanyIds.forEach(cid => companyOr.push({ companyIds: { [Op.contains]: [cid] } }));
+      }
+      if (salesUserIds.length > 0) {
+        companyOr.push({ id: { [Op.in]: salesUserIds } });
+      }
+      userWhere[Op.or] = companyOr;
     }
 
     // Fetch all active staff
@@ -1154,12 +1212,8 @@ router.get('/leaderboard', async (req, res) => {
       };
     });
 
-    // Filter to sales members (or users who closed deals, or roles matching sales/director/tele)
-    const salesMembers = allUsers.filter(u => {
-      const roleName = (u.role?.name || '').toLowerCase();
-      const hasDeals = !!statMap[u.id];
-      return hasDeals || roleName.includes('sales') || roleName.includes('director') || roleName.includes('tele');
-    });
+    // Include all active employees in the selected company
+    const salesMembers = allUsers;
 
     let companyTotalRevenue = 0;
     let companyTotalDeals = 0;
@@ -1198,8 +1252,11 @@ router.get('/leaderboard', async (req, res) => {
     // Compute Overall (All-Time) Top 3 Sales Champions for the top podium cards
     const overallWhere = {
       status: { [Op.in]: ['converted', 'sales_closed'] },
-      assignedTo: companyStaffIds ? { [Op.in]: companyStaffIds } : { [Op.ne]: null }
+      assignedTo: { [Op.ne]: null }
     };
+    if (companyFilterClause) {
+      overallWhere.companyId = companyFilterClause;
+    }
     if (!isSuper && req.user.organizationId) {
       overallWhere.organizationId = req.user.organizationId;
     }

@@ -6,6 +6,7 @@ const AuthContext = createContext(null);
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [permissions, setPermissions] = useState([]);
+  const [companies, setCompanies] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const userCompanyIds = Array.isArray(user?.companyIds) && user.companyIds.length > 0
@@ -43,12 +44,53 @@ export const AuthProvider = ({ children }) => {
 
   const fetchPermissions = useCallback(async () => {
     try {
-      const res = await api.get('/uam/my-permissions');
-      setPermissions(res.data.permissions || []);
+      const [permRes, compRes] = await Promise.all([
+        api.get('/uam/my-permissions'),
+        api.get('/companies/all').catch(() => ({ data: { companies: [] } }))
+      ]);
+      setPermissions(permRes.data.permissions || []);
+      if (Array.isArray(compRes.data?.companies)) {
+        setCompanies(compRes.data.companies);
+      }
     } catch {
       setPermissions([]);
     }
   }, []);
+
+  useEffect(() => {
+    const onCompaniesUpdated = () => {
+      api.get('/companies/all').then(res => {
+        if (Array.isArray(res.data?.companies)) setCompanies(res.data.companies);
+      }).catch(() => {});
+    };
+    window.addEventListener('crm_companies_updated', onCompaniesUpdated);
+    return () => window.removeEventListener('crm_companies_updated', onCompaniesUpdated);
+  }, []);
+
+  const isModuleEnabled = useCallback((moduleKey) => {
+    if (!moduleKey || companies.length === 0) return true;
+    const checkMod = (mods) => {
+      if (!mods) return true;
+      if (Array.isArray(mods)) return mods.includes(moduleKey);
+      if (typeof mods === 'object') return mods[moduleKey] !== false;
+      return true;
+    };
+    if (selectedCompanyId && selectedCompanyId !== 'all') {
+      const comp = companies.find(c => c.id === selectedCompanyId);
+      return checkMod(comp?.enabledModules);
+    }
+    return companies.some(c => checkMod(c.enabledModules));
+  }, [companies, selectedCompanyId]);
+
+  const getTerm = useCallback((key, fallback) => {
+    if (selectedCompanyId && selectedCompanyId !== 'all') {
+      const comp = companies.find(c => c.id === selectedCompanyId);
+      if (comp?.terminology && comp.terminology[key]) return comp.terminology[key];
+    } else if (companies.length === 1 && companies[0]?.terminology?.[key]) {
+      return companies[0].terminology[key];
+    }
+    return fallback;
+  }, [companies, selectedCompanyId]);
 
   const refreshAuth = useCallback(async () => {
     try {
@@ -119,12 +161,18 @@ export const AuthProvider = ({ children }) => {
     localStorage.setItem('crm_token', token);
     localStorage.setItem('crm_user', JSON.stringify(userData));
     setUser(userData);
-    // Fetch permissions after login
+    // Fetch permissions & companies after login
     let loadedPerms = [];
     try {
-      const permRes = await api.get('/uam/my-permissions');
+      const [permRes, compRes] = await Promise.all([
+        api.get('/uam/my-permissions'),
+        api.get('/companies/all').catch(() => ({ data: { companies: [] } }))
+      ]);
       loadedPerms = permRes.data.permissions || [];
       setPermissions(loadedPerms);
+      if (Array.isArray(compRes.data?.companies)) {
+        setCompanies(compRes.data.companies);
+      }
     } catch {
       setPermissions([]);
     }
@@ -234,7 +282,7 @@ export const AuthProvider = ({ children }) => {
     <AuthContext.Provider value={{
       user, permissions, loading, login, logout,
       hasPermission, getFirstAuthorizedPath, fetchPermissions, updateUser, refreshAuth,
-      selectedCompanyId, setSelectedCompanyId, canSwitchCompany
+      selectedCompanyId, setSelectedCompanyId, canSwitchCompany, companies, isModuleEnabled, getTerm
     }}>
       {children}
     </AuthContext.Provider>

@@ -689,41 +689,77 @@ function createSplineArea(points, baselineY) {
   return `${line} L ${last.x.toFixed(1)} ${baselineY} L ${first.x.toFixed(1)} ${baselineY} Z`;
 }
 
-// ── Monthly Sales Trend (Smooth Spline Graph + Bar Chart - Site Theme) ───────────────
-const MonthlySalesTrendChart = ({ monthlyData = [], formatCurrency, loading }) => {
+// ── Monthly / Yearly Sales Trend (Smooth Spline Graph + Bar Chart - Site Theme) ───────────────
+const MonthlySalesTrendChart = ({ monthlyData = [], yearlyData = [], formatCurrency, loading }) => {
   const [hoveredIdx, setHoveredIdx] = useState(null);
   const [viewMode, setViewMode] = useState('line'); // 'line' (spline wave graph) or 'bar'
+  const [periodMode, setPeriodMode] = useState('monthly'); // 'monthly' or 'yearly'
+  const currentYearNum = new Date().getFullYear();
+  const [selectedYear, setSelectedYear] = useState(String(currentYearNum));
 
-  // Rolling 7 months ending at current month
+  const availableYears = useMemo(() => {
+    const yrs = new Set([String(currentYearNum), String(currentYearNum - 1)]);
+    (monthlyData || []).forEach(d => {
+      const parts = String(d.month || '').trim().split(/\s+/);
+      if (parts[1] && /^\d{4}$/.test(parts[1])) yrs.add(parts[1]);
+    });
+    (yearlyData || []).forEach(d => {
+      if (d.year && /^\d{4}$/.test(String(d.year))) yrs.add(String(d.year));
+    });
+    return Array.from(yrs).sort((a, b) => Number(b) - Number(a));
+  }, [monthlyData, yearlyData, currentYearNum]);
+
+  // All 12 months of selectedYear
   const monthKeys = useMemo(() => {
     const months = [];
-    const now = new Date();
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const yr = parseInt(selectedYear, 10) || currentYearNum;
+    for (let m = 0; m < 12; m++) {
+      const d = new Date(yr, m, 1);
       months.push(d.toLocaleString('en-US', { month: 'short', year: 'numeric' }));
     }
     return months;
-  }, []);
+  }, [selectedYear, currentYearNum]);
 
   const chartData = useMemo(() => {
+    if (periodMode === 'yearly') {
+      const yrNums = availableYears.map(Number).filter(n => !isNaN(n));
+      const minY = Math.min(...yrNums, currentYearNum - 2);
+      const maxY = Math.max(...yrNums, currentYearNum);
+      const yearsSpan = [];
+      for (let y = minY; y <= maxY; y++) yearsSpan.push(String(y));
+      return yearsSpan.map(yStr => {
+        const match = (yearlyData || []).find(d => String(d.year) === yStr);
+        const sales = match ? Math.max(0, parseFloat(match.revenue) || 0) : 0;
+        const profit = (match && match.profit !== undefined && match.profit !== null) ? Math.max(0, parseFloat(match.profit) || 0) : 0;
+        const deals = match ? (parseInt(match.dealsCount, 10) || 0) : 0;
+        return {
+          month: yStr,
+          label: yStr,
+          sales,
+          profit,
+          deals,
+          hasData: !!match
+        };
+      });
+    }
+
     return monthKeys.map((m) => {
-      const short = m.slice(0, 3).toLowerCase();
-      const match = (monthlyData || []).find(d => d.month && d.month.toLowerCase().includes(short));
+      const match = (monthlyData || []).find(d => d.month && d.month.toLowerCase() === m.toLowerCase());
       
       const sales = match ? Math.max(0, parseFloat(match.revenue) || 0) : 0;
-      const profit = match ? Math.max(0, parseFloat(match.profit) || (sales * 0.75)) : 0;
+      const profit = (match && match.profit !== undefined && match.profit !== null) ? Math.max(0, parseFloat(match.profit) || 0) : 0;
       const deals = match ? (parseInt(match.dealsCount, 10) || 0) : 0;
       
       return {
         month: m,
-        label: m.split(' ')[0], // 'May', 'Jun', ...
+        label: m.split(' ')[0], // 'Jan', 'Feb', ...
         sales,
         profit,
         deals,
         hasData: !!match
       };
     });
-  }, [monthlyData, monthKeys]);
+  }, [periodMode, monthlyData, yearlyData, monthKeys, availableYears, currentYearNum]);
 
   // Max value across both sales & profit
   const maxVal = useMemo(() => {
@@ -793,8 +829,10 @@ const MonthlySalesTrendChart = ({ monthlyData = [], formatCurrency, loading }) =
     <div className="card" style={{ marginBottom: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
       {/* Card Header with View Mode Switcher */}
       <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span className="card-title" style={{ fontSize: '1.05rem', fontWeight: 800 }}>Monthly Sales Trend</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span className="card-title" style={{ fontSize: '1.05rem', fontWeight: 800 }}>
+            {periodMode === 'monthly' ? 'Monthly Sales Trend' : 'Yearly Sales Trend'}
+          </span>
           <span style={{
             fontSize: '0.72rem',
             background: 'rgba(129, 140, 248, 0.14)',
@@ -806,6 +844,69 @@ const MonthlySalesTrendChart = ({ monthlyData = [], formatCurrency, loading }) =
           }}>
             {viewMode === 'line' ? '📈 Sales vs Profit Spline' : '📊 Double Bar View'}
           </span>
+
+          {/* Monthly / Yearly Filter Toggle */}
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            background: 'rgba(255, 255, 255, 0.04)',
+            borderRadius: '8px',
+            padding: '2px',
+            border: '1px solid var(--border, rgba(129, 140, 248, 0.16))'
+          }}>
+            <button
+              type="button"
+              onClick={() => { setPeriodMode('monthly'); setHoveredIdx(null); }}
+              style={{
+                background: periodMode === 'monthly' ? 'var(--accent-gradient, linear-gradient(135deg, #4f46e5, #818cf8))' : 'transparent',
+                color: periodMode === 'monthly' ? '#ffffff' : 'var(--text-secondary)',
+                border: 'none',
+                borderRadius: '6px',
+                padding: '4px 10px',
+                fontSize: '0.74rem',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              Monthly
+            </button>
+            <button
+              type="button"
+              onClick={() => { setPeriodMode('yearly'); setHoveredIdx(null); }}
+              style={{
+                background: periodMode === 'yearly' ? 'var(--accent-gradient, linear-gradient(135deg, #4f46e5, #818cf8))' : 'transparent',
+                color: periodMode === 'yearly' ? '#ffffff' : 'var(--text-secondary)',
+                border: 'none',
+                borderRadius: '6px',
+                padding: '4px 10px',
+                fontSize: '0.74rem',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              Yearly
+            </button>
+          </div>
+
+          {periodMode === 'monthly' && (
+            <select
+              className="form-control"
+              value={selectedYear}
+              onChange={(e) => { setSelectedYear(e.target.value); setHoveredIdx(null); }}
+              style={{
+                width: 'auto',
+                minWidth: 78,
+                padding: '3px 8px',
+                fontSize: '0.75rem',
+                fontWeight: 700,
+                height: 28
+              }}
+            >
+              {availableYears.map(yr => (
+                <option key={yr} value={yr}>{yr}</option>
+              ))}
+            </select>
+          )}
         </div>
 
         {/* Legend, Peak Stat & Toggle Button */}
@@ -1317,7 +1418,7 @@ const DoubleBarSalesChart = MonthlySalesTrendChart;
 
 
 const Dashboard = () => {
-  const { user, hasPermission, selectedCompanyId } = useAuth();
+  const { user, hasPermission, selectedCompanyId, isModuleEnabled } = useAuth();
   const navigate = useNavigate();
 
   // Business stats visibility check (only checks actual business widgets, not general page access)
@@ -2173,7 +2274,7 @@ const Dashboard = () => {
           )}
 
           {/* Design Operations Grid */}
-          {(hasPermission('dashboard', 'total-designs-widget', 'canView') ||
+          {isModuleEnabled('design') && (hasPermission('dashboard', 'total-designs-widget', 'canView') ||
             hasPermission('dashboard', 'pending-designs-widget', 'canView') ||
             hasPermission('dashboard', 'completed-designs-widget', 'canView') ||
             hasPermission('dashboard', 'change-designs-widget', 'canView')) && (
@@ -2283,6 +2384,7 @@ const Dashboard = () => {
             {hasPermission('dashboard', 'profit-trend-chart', 'canView') && (
               <DoubleBarSalesChart 
                 monthlyData={businessStats?.stats?.monthlyData}
+                yearlyData={businessStats?.stats?.yearlyData}
                 formatCurrency={formatCurrency}
                 loading={loadingBusiness}
               />

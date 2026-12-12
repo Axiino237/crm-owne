@@ -1,10 +1,11 @@
 const express = require('express');
 const router = express.Router();
 const { Op } = require('sequelize');
-const { User, Role, Department, Organization, Company, LeaveRequest, Attendance, Permission } = require('../models');
+const { User, Role, Department, Organization, Company, LeaveRequest, Attendance, Holiday, Permission } = require('../models');
 const { protect } = require('../middleware/auth');
 const { logAction } = require('../utils/auditLogger');
 const { getDeptHeadScope } = require('../utils/departmentScope');
+const { calculateMonthlyPayroll } = require('../utils/payrollCalculator');
 
 router.use(protect);
 
@@ -83,6 +84,7 @@ router.get('/', async (req, res) => {
       organizationId,
       departmentId,
       roleId,
+      companyId: requestedCompanyId,
       year = new Date().getFullYear(),
       month // 1 to 12 (optional)
     } = req.query;
@@ -122,12 +124,48 @@ router.get('/', async (req, res) => {
         });
       }
       where.organizationId = req.user.organizationId;
-
-      if (isCompanyAdmin && req.user.companyId) {
-        where.companyId = req.user.companyId;
-      }
     } else if (organizationId) {
       where.organizationId = organizationId;
+    }
+
+    // Multi-company scoping (supports primary companyId & companyIds JSONB)
+    const allowedCompanyIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+      ? req.user.companyIds
+      : (req.user.companyId ? [req.user.companyId] : []);
+
+    const companyConditions = [];
+    if (!isSuper) {
+      if (allowedCompanyIds.length === 0) {
+        companyConditions.push({ companyId: '00000000-0000-0000-0000-000000000000' });
+      } else if (requestedCompanyId && requestedCompanyId !== 'all') {
+        if (allowedCompanyIds.includes(requestedCompanyId)) {
+          companyConditions.push({
+            [Op.or]: [
+              { companyId: requestedCompanyId },
+              { companyIds: { [Op.contains]: [requestedCompanyId] } }
+            ]
+          });
+        } else {
+          companyConditions.push({ companyId: '00000000-0000-0000-0000-000000000000' });
+        }
+      } else {
+        companyConditions.push({
+          [Op.or]: [
+            { companyId: { [Op.in]: allowedCompanyIds } },
+            ...allowedCompanyIds.map(cid => ({ companyIds: { [Op.contains]: [cid] } }))
+          ]
+        });
+      }
+    } else if (requestedCompanyId && requestedCompanyId !== 'all') {
+      companyConditions.push({
+        [Op.or]: [
+          { companyId: requestedCompanyId },
+          { companyIds: { [Op.contains]: [requestedCompanyId] } }
+        ]
+      });
+    }
+    if (companyConditions.length > 0) {
+      where[Op.and] = [...(where[Op.and] || []), ...companyConditions];
     }
 
     // Apply Scope to User Query
@@ -169,8 +207,8 @@ router.get('/', async (req, res) => {
       where,
       attributes: [
         'id', 'name', 'email', 'phone', 'avatar', 'isActive', 'lastLogin',
-        'baseSalary', 'paidLeaves', 'casualLeaves', 'sickLeaves', 'monthlyLeaveQuota',
-        'organizationId', 'companyId', 'departmentId', 'roleId', 'createdAt'
+        'baseSalary', 'paidLeaves', 'casualLeaves', 'sickLeaves', 'monthlyLeaveQuota', 'attendanceRequired',
+        'organizationId', 'companyId', 'departmentId', 'roleId', 'joiningDate', 'createdAt'
       ],
       include: [
         { model: Role, as: 'role', attributes: ['id', 'name', 'level'] },
@@ -218,9 +256,19 @@ router.get('/', async (req, res) => {
           userId: { [Op.in]: userIds },
           date: { [Op.between]: [startDateStr, endDateStr] }
         },
-        attributes: ['id', 'userId', 'date', 'status']
+        attributes: ['id', 'userId', 'date', 'status', 'checkIn']
       });
     }
+
+    // Fetch holidays for this date range
+    const holidayWhere = { date: { [Op.between]: [startDateStr, endDateStr] } };
+    if (!isSuper && req.user.organizationId) {
+      holidayWhere[Op.or] = [{ organizationId: req.user.organizationId }, { organizationId: null }];
+    } else if (organizationId) {
+      holidayWhere[Op.or] = [{ organizationId }, { organizationId: null }];
+    }
+    const holidayRows = await Holiday.findAll({ where: holidayWhere, attributes: ['date'], raw: true });
+    const holidayDates = holidayRows.map(h => h.date);
 
     // Group leaves and attendance by userId
     const leavesByUser = new Map();
@@ -236,8 +284,11 @@ router.get('/', async (req, res) => {
     });
 
     let totalPayroll = 0;
+    let totalDeductions = 0;
+    let totalNetPayroll = 0;
     let totalApprovedLeavesCount = 0;
     let totalPendingLeavesCount = 0;
+    const parsedMonth = (month && parseInt(month, 10) >= 1 && parseInt(month, 10) <= 12) ? parseInt(month, 10) : null;
 
     // Process staff records
     const staff = users.map(u => {
@@ -261,7 +312,6 @@ router.get('/', async (req, res) => {
         } else if (l.status === 'rejected') {
           rejectedCount++;
         } else if (l.status === 'approved') {
-          // Calculate days
           const start = new Date(l.startDate);
           const end = new Date(l.endDate);
           const diffDays = Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)) + 1);
@@ -290,6 +340,73 @@ router.get('/', async (req, res) => {
       const halfDays = userAtts.filter(a => a.status === 'half_day').length;
       const absentDays = userAtts.filter(a => a.status === 'absent').length;
 
+      // Payroll & deduction calculation (single month or aggregated per-month for All Year)
+      const approvedUserLeaves = userLeaves.filter(l => l.status === 'approved');
+      let calcAgg = {
+        perDaySalary: 0,
+        criticalLateDays: 0,
+        latePenaltyUnits: 0,
+        lateSalaryDeductionDays: 0,
+        absentDeduction: 0,
+        halfDayDeduction: 0,
+        lateDeduction: 0,
+        lopDeduction: 0,
+        totalDeductionDays: 0,
+        totalDeductionAmount: 0,
+        netPayableSalary: Math.round(salary)
+      };
+
+      if (parsedMonth) {
+        calcAgg = calculateMonthlyPayroll({
+          baseSalary: salary,
+          monthlyQuota: u.monthlyLeaveQuota,
+          attendanceRequired: u.attendanceRequired,
+          year: parsedYear,
+          month: parsedMonth,
+          attendanceLogs: userAtts,
+          approvedLeaves: approvedUserLeaves,
+          holidayDates,
+          userCreatedAt: u.joiningDate || u.createdAt
+        });
+      } else {
+        calcAgg.absentDays = 0;
+        for (let m = 1; m <= 12; m++) {
+          const mStr = `${parsedYear}-${String(m).padStart(2, '0')}`;
+          const mStart = `${mStr}-01`;
+          const mLast = new Date(parsedYear, m, 0).getDate();
+          const mEnd = `${mStr}-${String(mLast).padStart(2, '0')}`;
+          const mAtts = userAtts.filter(a => String(a.date || '').startsWith(mStr));
+          const mLeaves = approvedUserLeaves.filter(l => l.startDate <= mEnd && l.endDate >= mStart);
+          if (mAtts.length === 0 && mLeaves.length === 0) continue;
+          const mCalc = calculateMonthlyPayroll({
+            baseSalary: salary,
+            monthlyQuota: u.monthlyLeaveQuota,
+            attendanceRequired: u.attendanceRequired,
+            year: parsedYear,
+            month: m,
+            attendanceLogs: mAtts,
+            approvedLeaves: mLeaves,
+            holidayDates,
+            userCreatedAt: u.joiningDate || u.createdAt
+          });
+          calcAgg.perDaySalary = mCalc.perDaySalary;
+          calcAgg.absentDays += mCalc.absentDays;
+          calcAgg.criticalLateDays += mCalc.criticalLateDays;
+          calcAgg.latePenaltyUnits += mCalc.latePenaltyUnits;
+          calcAgg.lateSalaryDeductionDays += mCalc.lateSalaryDeductionDays;
+          calcAgg.absentDeduction += mCalc.absentDeduction;
+          calcAgg.halfDayDeduction += mCalc.halfDayDeduction;
+          calcAgg.lateDeduction += mCalc.lateDeduction;
+          calcAgg.lopDeduction += mCalc.lopDeduction;
+          calcAgg.totalDeductionDays += mCalc.totalDeductionDays;
+          calcAgg.totalDeductionAmount += mCalc.totalDeductionAmount;
+        }
+        calcAgg.netPayableSalary = Math.max(0, Math.round(salary - calcAgg.totalDeductionAmount));
+      }
+
+      totalDeductions += calcAgg.totalDeductionAmount;
+      totalNetPayroll += calcAgg.netPayableSalary;
+
       return {
         id: u.id,
         name: u.name,
@@ -299,6 +416,19 @@ router.get('/', async (req, res) => {
         isActive: u.isActive,
         lastLogin: u.lastLogin,
         baseSalary: salary,
+        netSalary: calcAgg.netPayableSalary,
+        deductions: {
+          perDaySalary: calcAgg.perDaySalary,
+          absent: calcAgg.absentDeduction,
+          halfDay: calcAgg.halfDayDeduction,
+          late: calcAgg.lateDeduction,
+          lop: calcAgg.lopDeduction,
+          total: calcAgg.totalDeductionAmount,
+          totalDays: calcAgg.totalDeductionDays,
+          criticalLateDays: calcAgg.criticalLateDays,
+          latePenaltyUnits: calcAgg.latePenaltyUnits
+        },
+        attendanceRequired: u.attendanceRequired !== false,
         monthlyLeaveQuota: u.monthlyLeaveQuota || 1,
         paidLeaves: u.paidLeaves || 12,
         casualLeaves: u.casualLeaves || 10,
@@ -318,7 +448,7 @@ router.get('/', async (req, res) => {
           present: presentDays,
           late: lateDays,
           halfDay: halfDays,
-          absent: absentDays,
+          absent: calcAgg.absentDays ?? absentDays,
           totalLogged: userAtts.length
         },
         organization: u.organization ? { id: u.organization.id, name: u.organization.name } : null,
@@ -368,6 +498,8 @@ router.get('/', async (req, res) => {
       metrics: {
         totalStaff: staff.length,
         totalPayroll: scopeType === 'own' ? (staff[0]?.baseSalary || 0) : totalPayroll,
+        totalDeductions: scopeType === 'own' ? (staff[0]?.deductions?.total || 0) : totalDeductions,
+        totalNetPayroll: scopeType === 'own' ? (staff[0]?.netSalary || 0) : totalNetPayroll,
         totalApprovedLeaves: totalApprovedLeavesCount,
         totalPendingLeaves: totalPendingLeavesCount,
         avgLeavesPerStaff: staff.length > 0 ? (totalApprovedLeavesCount / staff.length).toFixed(1) : 0

@@ -617,17 +617,12 @@ const AttendancePage = () => {
       return { type: 'sunday', label: 'Sunday (Off)', color: '#a5b4fc', bg: 'rgba(99, 102, 241, 0.08)' };
     }
 
-    // 5. Future dates or Saturdays
+    // 5. Future dates
     const today = new Date();
     today.setHours(0,0,0,0);
 
     if (checkDate > today) {
       return { type: 'future', label: 'Future', color: 'var(--text-muted)' };
-    }
-
-    const dayOfWeek = checkDate.getDay();
-    if (dayOfWeek === 6) {
-      return { type: 'weekend', label: 'Saturday', color: 'var(--bg-secondary)' };
     }
 
     return { type: 'absent', label: 'Absent / No Record', color: 'var(--danger)' };
@@ -923,9 +918,16 @@ const AttendancePage = () => {
                     lineHeight: 1.4
                   }}>
                     {(summaryData?.criticalLateCount || 0) >= 5 ? (
-                      <>⚠️ <strong>Late Penalty Active:</strong> You have {summaryData.criticalLateCount} days late (&gt;09:45 AM). {summaryData.latePenaltyUnits} free leave(s) deducted this month.</>
+                      <>
+                        ⚠️ <strong>Late Penalty Active:</strong> You have {summaryData.criticalLateCount} days late (&gt;09:45 AM) = <strong>{summaryData.latePenaltyUnits}x Late Cut</strong>.
+                        {(summaryData?.lateQuotaDeductionDays > 0 || summaryData?.lateSalaryDeductionDays > 0) && (
+                          <span style={{ display: 'block', marginTop: 3 }}>
+                            • Free Leave used for Late: <strong>{summaryData.lateQuotaDeductionDays || 0}d</strong> | Salary Cut for Late: <strong>{summaryData.lateSalaryDeductionDays || 0}d</strong>
+                          </span>
+                        )}
+                      </>
                     ) : (
-                      <>⏰ <strong>Late Notice (&gt;09:45 AM):</strong> {summaryData.criticalLateCount}/5 days accumulated before 1 free leave deduction.</>
+                      <>⏰ <strong>Late Notice (&gt;09:45 AM):</strong> {summaryData.criticalLateCount}/5 days accumulated before 1 late penalty unit.</>
                     )}
                   </div>
                 )}
@@ -1300,8 +1302,14 @@ const AttendancePage = () => {
                 <span className="badge" style={{ background: 'rgba(99, 102, 241, 0.12)', color: '#818cf8', fontSize: '0.72rem', padding: '3px 8px' }}>
                   Sunday (Off): {filteredTeamAttendance.filter(m => m.log?.status === 'weekly_off' || (m.isSunday && !m.log?.checkIn)).length}
                 </span>
+                <span className="badge" style={{ background: 'rgba(20, 184, 166, 0.12)', color: '#2dd4bf', fontSize: '0.72rem', padding: '3px 8px' }}>
+                  Holiday: {filteredTeamAttendance.filter(m => m.log?.status === 'holiday').length}
+                </span>
+                <span className="badge" style={{ background: 'rgba(56, 189, 248, 0.12)', color: '#38bdf8', fontSize: '0.72rem', padding: '3px 8px' }}>
+                  On Leave: {filteredTeamAttendance.filter(m => m.log?.status === 'on_leave').length}
+                </span>
                 <span className="badge" style={{ background: 'rgba(239, 68, 68, 0.12)', color: 'var(--danger)', fontSize: '0.72rem', padding: '3px 8px' }}>
-                  Absent: {filteredTeamAttendance.filter(m => (!m.log || m.log?.status === 'absent') && m.log?.status !== 'weekly_off' && !(m.isSunday && !m.log?.checkIn)).length}
+                  Absent: {filteredTeamAttendance.filter(m => (!m.log || m.log?.status === 'absent') && !['weekly_off', 'holiday', 'on_leave'].includes(m.log?.status) && !(m.isSunday && !m.log?.checkIn)).length}
                 </span>
               </div>
             </div>
@@ -1347,6 +1355,10 @@ const AttendancePage = () => {
                           {member.log?.status === 'weekly_off' || (member.isSunday && !member.log?.checkIn) ? (
                             <span className="badge" style={{ background: 'rgba(99, 102, 241, 0.15)', color: '#a5b4fc', border: '1px solid rgba(99, 102, 241, 0.3)', textTransform: 'uppercase' }}>
                               SUNDAY (OFF)
+                            </span>
+                          ) : member.log?.status === 'holiday' ? (
+                            <span className="badge" style={{ background: 'rgba(20, 184, 166, 0.15)', color: '#2dd4bf', border: '1px solid rgba(20, 184, 166, 0.3)', textTransform: 'uppercase' }}>
+                              🏖️ {member.log.notes || 'HOLIDAY'}
                             </span>
                           ) : member.log ? (
                             <span className={`badge ${member.log.status === 'present' ? 'badge-success' : member.log.status === 'late' ? 'badge-warning' : member.log.status === 'half_day' ? 'badge-info' : member.log.status === 'on_leave' ? 'badge-primary' : 'badge-danger'}`} style={{ textTransform: 'uppercase' }}>
@@ -1692,7 +1704,16 @@ const AttendancePage = () => {
                           <span style={{ fontWeight: 700, color: 'var(--success)' }}>{emp.presentDays || 0} d</span>
                         </td>
                         <td>
-                          <span style={{ fontWeight: 700, color: '#38bdf8' }}>{emp.paidLeaveDays || 0} / {emp.monthlyQuota || 0} d</span>
+                          <div style={{ fontWeight: 700, color: '#38bdf8' }}>
+                            Applied: {emp.paidLeaveDays || 0} / {emp.monthlyQuota || 0} d
+                          </div>
+                          {(emp.lateQuotaDeductionDays || 0) > 0 && (
+                            <div style={{ marginTop: 3 }}>
+                              <span className="badge" style={{ background: 'rgba(168, 85, 247, 0.15)', color: '#c084fc', fontSize: '0.65rem', padding: '2px 5px' }}>
+                                Late Quota: {emp.lateQuotaDeductionDays} d
+                              </span>
+                            </div>
+                          )}
                         </td>
                         <td>
                           <div style={{ fontWeight: 700, color: emp.criticalLateDays >= 5 ? '#f59e0b' : 'var(--text-primary)' }}>
@@ -1703,6 +1724,9 @@ const AttendancePage = () => {
                               <span className="badge badge-warning" style={{ fontSize: '0.65rem', padding: '2px 5px' }}>
                                 ⚠️ {emp.latePenaltyUnits}x Late Cut
                               </span>
+                              <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                                {emp.lateQuotaDeductionDays || 0}d Free • {emp.lateSalaryDeductionDays || 0}d Salary
+                              </div>
                             </div>
                           )}
                         </td>

@@ -95,7 +95,7 @@ router.get('/all', async (req, res) => {
 
     const companies = await Company.findAll({
       where,
-      attributes: ['id', 'name', 'code', 'organizationId', 'leadFields', 'leadStatuses'],
+      attributes: ['id', 'name', 'code', 'organizationId', 'leadFields', 'leadStatuses', 'enabledModules'],
       include: [{
         model: LeadStatus,
         as: 'statuses',
@@ -326,16 +326,28 @@ router.get('/:id', checkPermission('companies', 'companies-list', 'canView'), as
 // @route   POST /api/companies
 router.post('/', adminOnly, checkPermission('companies', 'companies-list', 'canCreate'), async (req, res) => {
   try {
-    const { name, code, organizationId, description, address, phone, email, website } = req.body;
+    const { name, code, organizationId, description, address, phone, email, website, enabledModules, industryType, terminology } = req.body;
     if (!name || !organizationId) {
       return res.status(400).json({ success: false, message: 'Name and organization are required' });
     }
+
+    const { checkPlanQuota } = require('../utils/subscriptionGuard');
+    const quota = await checkPlanQuota(organizationId, 'companies');
+    if (!quota.allowed) {
+      return res.status(quota.statusCode || 403).json({ success: false, message: quota.message });
+    }
+
+    const { getIndustryPreset } = require('../utils/industryPresets');
+    const preset = getIndustryPreset(industryType || 'general');
 
     const company = await Company.create({
       name,
       code: code ? code.toUpperCase() : undefined,
       organizationId,
       description, address, phone, email, website,
+      industryType: industryType || 'general',
+      terminology: terminology || preset.terminology,
+      enabledModules: enabledModules || preset.enabledModules,
       createdById: req.user.id
     });
 

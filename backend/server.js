@@ -208,7 +208,11 @@ app.use('/api/audit-logs', require('./routes/auditLogs'));
 app.use('/api/attendance', require('./routes/attendance'));
 app.use('/api/chat', require('./routes/chat'));
 app.use('/api/staff-summary', require('./routes/staffSummary'));
+app.use('/api/payslips', require('./routes/payslips'));
 app.use('/api/notifications', require('./routes/notifications'));
+app.use('/api/public', require('./routes/publicSaas'));
+app.use('/api/saas-admin', require('./routes/saasAdmin'));
+app.use('/api/esign', require('./routes/esign'));
 app.use('/uploads', require('express').static(require('path').join(__dirname, 'uploads')));
 
 // Health check
@@ -339,12 +343,57 @@ const startServer = async () => {
         await ensurePerm('quotations', 'quotation-create');
         await ensurePerm('quotations', 'quotation-export');
 
-        // ✅ Audit logs - SUPER_ADMIN only
+        // ✅ SaaS Billing & Tenants
+        await ensurePerm('saas', 'saas-billing');
+
+        // ✅ Audit logs & Platform SaaS Tenants - SUPER_ADMIN only
         if (role.code === 'SUPER_ADMIN') {
           await ensurePerm('uam', 'audit-logs-list');
+          await ensurePerm('saas', 'saas-tenants');
         }
       }
       console.log(`✅ Permissions auto-synced for ${adminRoles.length} admin-level role(s)`);
+
+      // Seed default SaaS Plans idempotently
+      const { Plan } = require('./models');
+      const defaultPlans = [
+        {
+          code: 'starter',
+          name: 'Starter',
+          tagline: 'For growing sales teams',
+          monthlyPrice: 1999,
+          yearlyPrice: 1599,
+          maxCompanies: 1,
+          maxUsers: 15,
+          maxLeads: 5000,
+          features: ['1 Company Workspace', 'Up to 15 Active Users', 'Leads, Follow-ups & Quotations', 'Attendance & Leave Portal']
+        },
+        {
+          code: 'growth',
+          name: 'Growth',
+          tagline: 'Best for multi-company businesses',
+          monthlyPrice: 4999,
+          yearlyPrice: 3999,
+          maxCompanies: 5,
+          maxUsers: 50,
+          maxLeads: 25000,
+          features: ['Up to 5 Companies in 1 Org', 'Up to 50 Active Users', 'Full Granular UAM', 'Automated Payroll & PDF Payslips', 'Operations & Team Chat']
+        },
+        {
+          code: 'enterprise',
+          name: 'Enterprise',
+          tagline: 'Custom scale & white-label SaaS',
+          monthlyPrice: 12999,
+          yearlyPrice: 9999,
+          maxCompanies: 999,
+          maxUsers: 9999,
+          maxLeads: 500000,
+          features: ['Unlimited Companies & Users', 'White-Label Domain & Branding', 'Dedicated Backups & Priority SLA']
+        }
+      ];
+      for (const p of defaultPlans) {
+        await Plan.findOrCreate({ where: { code: p.code }, defaults: p });
+      }
     } catch (err) {
       console.log('⚠️ Could not auto-sync permissions:', err.message);
     }

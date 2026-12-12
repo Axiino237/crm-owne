@@ -38,7 +38,7 @@ const currentYear = new Date().getFullYear();
 const currentMonth = String(new Date().getMonth() + 1);
 
 const StaffSummaryPage = () => {
-  const { user, hasPermission } = useAuth();
+  const { user, hasPermission, selectedCompanyId } = useAuth();
   const isSuper = user?.isSuperAdmin || user?.role?.level === 'super_admin';
   const isAdmin = isSuper || ['org_admin', 'company_admin'].includes(user?.role?.level);
 
@@ -48,7 +48,7 @@ const StaffSummaryPage = () => {
   const [selectedDept, setSelectedDept] = useState('');
   const [selectedRole, setSelectedRole] = useState('');
   const [selectedYear, setSelectedYear] = useState(String(currentYear));
-  const [selectedMonth, setSelectedMonth] = useState('');
+  const [selectedMonth, setSelectedMonth] = useState(currentMonth);
 
   // UAM Scoping States
   const [canViewAllDepts, setCanViewAllDepts] = useState(false);
@@ -63,6 +63,8 @@ const StaffSummaryPage = () => {
   const [metrics, setMetrics] = useState({
     totalStaff: 0,
     totalPayroll: 0,
+    totalDeductions: 0,
+    totalNetPayroll: 0,
     totalApprovedLeaves: 0,
     totalPendingLeaves: 0,
     avgLeavesPerStaff: 0
@@ -96,6 +98,7 @@ const StaffSummaryPage = () => {
       if (selectedRole) params.append('roleId', selectedRole);
       if (selectedYear) params.append('year', selectedYear);
       if (selectedMonth) params.append('month', selectedMonth);
+      if (selectedCompanyId && selectedCompanyId !== 'all') params.append('companyId', selectedCompanyId);
 
       const res = await api.get(`/staff-summary?${params.toString()}`);
       if (res.data.success) {
@@ -114,7 +117,7 @@ const StaffSummaryPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [search, selectedOrg, selectedDept, selectedRole, selectedYear, selectedMonth]);
+  }, [search, selectedOrg, selectedDept, selectedRole, selectedYear, selectedMonth, selectedCompanyId]);
 
   useEffect(() => {
     fetchSummary();
@@ -233,11 +236,16 @@ const StaffSummaryPage = () => {
             </div>
             <div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                Monthly Payroll
+                Net Payable Payroll
               </div>
               <div style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--success)', marginTop: 2 }}>
-                {formatCurrency(metrics.totalPayroll)}
+                {formatCurrency(metrics.totalNetPayroll ?? metrics.totalPayroll)}
               </div>
+              {(metrics.totalDeductions > 0) && (
+                <div style={{ fontSize: '0.7rem', color: 'var(--danger)', marginTop: 2 }}>
+                  Base {formatCurrency(metrics.totalPayroll)} − {formatCurrency(metrics.totalDeductions)} ded.
+                </div>
+              )}
             </div>
           </div>
 
@@ -365,7 +373,7 @@ const StaffSummaryPage = () => {
             </div>
 
             {/* Clear Filters */}
-            {(search || selectedOrg || selectedDept || selectedRole || selectedMonth) && (
+            {(search || selectedOrg || selectedDept || selectedRole || selectedMonth !== currentMonth) && (
               <button
                 className="btn btn-secondary"
                 onClick={() => {
@@ -373,7 +381,7 @@ const StaffSummaryPage = () => {
                   setSelectedOrg('');
                   setSelectedDept('');
                   setSelectedRole('');
-                  setSelectedMonth('');
+                  setSelectedMonth(currentMonth);
                 }}
                 style={{ fontSize: '0.8rem', padding: '8px 12px' }}
               >
@@ -404,6 +412,9 @@ const StaffSummaryPage = () => {
                     <th>Organization / Dept</th>
                     <th>Role</th>
                     <th style={{ textAlign: 'right' }}>Base Salary</th>
+                    <th style={{ textAlign: 'right' }}>Deductions</th>
+                    <th style={{ textAlign: 'right' }}>Net Salary</th>
+                    <th style={{ textAlign: 'center' }}>Absent / Late</th>
                     <th style={{ textAlign: 'center' }}>Leaves Taken</th>
                     <th>Leave Breakdown</th>
                     <th style={{ textAlign: 'center' }}>Quota Balance</th>
@@ -465,9 +476,62 @@ const StaffSummaryPage = () => {
 
                         {/* Base Salary */}
                         <td style={{ textAlign: 'right' }}>
-                          <span style={{ fontWeight: 800, fontSize: '0.92rem', color: emp.baseSalary > 0 ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+                          <span style={{ fontWeight: 700, fontSize: '0.9rem', color: emp.baseSalary > 0 ? 'var(--text-primary)' : 'var(--text-muted)' }}>
                             {formatCurrency(emp.baseSalary)}
                           </span>
+                        </td>
+
+                        {/* Deductions */}
+                        <td style={{ textAlign: 'right' }}>
+                          {emp.deductions?.total > 0 ? (
+                            <div>
+                              <span style={{ fontWeight: 800, fontSize: '0.9rem', color: 'var(--danger)' }}>
+                                -{formatCurrency(emp.deductions.total)}
+                              </span>
+                              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: 2, display: 'flex', justifyContent: 'flex-end', gap: 4, flexWrap: 'wrap' }}>
+                                {emp.deductions.absent > 0 && <span>Abs: {formatCurrency(emp.deductions.absent)}</span>}
+                                {emp.deductions.late > 0 && <span>Late: {formatCurrency(emp.deductions.late)}</span>}
+                                {emp.deductions.halfDay > 0 && <span>Half: {formatCurrency(emp.deductions.halfDay)}</span>}
+                                {emp.deductions.lop > 0 && <span>LOP: {formatCurrency(emp.deductions.lop)}</span>}
+                              </div>
+                            </div>
+                          ) : (
+                            <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>₹0</span>
+                          )}
+                        </td>
+
+                        {/* Net Salary */}
+                        <td style={{ textAlign: 'right' }}>
+                          <span style={{ fontWeight: 800, fontSize: '0.95rem', color: (emp.netSalary ?? emp.baseSalary) > 0 ? 'var(--success)' : 'var(--text-muted)' }}>
+                            {formatCurrency(emp.netSalary ?? emp.baseSalary)}
+                          </span>
+                        </td>
+
+                        {/* Absent / Late */}
+                        <td style={{ textAlign: 'center' }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
+                            <span style={{
+                              fontWeight: 800,
+                              fontSize: '0.88rem',
+                              color: (emp.attendance?.absent || 0) > 0 ? 'var(--danger)' : 'var(--success)'
+                            }}>
+                              {emp.attendance?.absent || 0} <span style={{ fontSize: '0.72rem', fontWeight: 500, color: 'var(--text-muted)' }}>abs</span>
+                            </span>
+                            {((emp.attendance?.halfDay || 0) > 0 || (emp.deductions?.criticalLateDays || 0) > 0 || (emp.attendance?.late || 0) > 0) && (
+                              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'center', fontSize: '0.68rem' }}>
+                                {(emp.attendance?.halfDay || 0) > 0 && (
+                                  <span style={{ padding: '1px 5px', borderRadius: 4, background: 'rgba(245,158,11,0.12)', color: '#f59e0b' }}>
+                                    Half: {emp.attendance.halfDay}
+                                  </span>
+                                )}
+                                {(emp.deductions?.criticalLateDays || emp.attendance?.late || 0) > 0 && (
+                                  <span style={{ padding: '1px 5px', borderRadius: 4, background: 'rgba(249,115,22,0.12)', color: '#fb923c' }}>
+                                    Late: {emp.deductions?.criticalLateDays || emp.attendance?.late}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </td>
 
                         {/* Leaves Taken */}

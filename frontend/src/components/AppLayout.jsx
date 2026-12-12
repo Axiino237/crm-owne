@@ -21,17 +21,18 @@ import './Layout.css';
 
 // Sidebar
 const Sidebar = ({ mobileOpen, onClose }) => {
-  const { user, logout, hasPermission } = useAuth();
+  const { user, logout, hasPermission, isModuleEnabled, getTerm } = useAuth();
+  const location = useLocation();
   const isSuperOrAdmin = user?.isSuperAdmin || ['super_admin', 'admin', 'org_admin', 'company_admin'].includes(user?.role?.level) || user?.role?.name?.toLowerCase().includes('admin') || user?.role?.name?.toLowerCase().includes('director');
   const initials = user?.name?.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) || 'SA';
   const navItems = [
-    { section: 'Main', items: [{ to: '/dashboard', icon: <RiDashboardLine />, label: 'Dashboard', show: hasPermission('dashboard', 'dashboard-home', 'canView') }] },
+    { section: 'Main', items: [{ to: '/dashboard', icon: <RiDashboardLine />, label: 'Dashboard', show: hasPermission('dashboard', 'dashboard-home', 'canView') && isModuleEnabled('dashboard') }] },
     {
       section: 'User Management', items: [
-        { to: '/uam/users', icon: <RiTeamLine />, label: 'Users', show: hasPermission('uam', 'users-list', 'canView') },
-        { to: '/uam/roles', icon: <RiShieldUserLine />, label: 'Roles', show: hasPermission('roles', 'roles-list', 'canView') },
-        { to: '/uam/permissions', icon: <RiKey2Line />, label: 'Permissions', show: hasPermission('permissions', 'permissions-list', 'canView') },
-        { to: '/audit-logs', icon: <RiFileList2Line />, label: 'Audit Logs', show: hasPermission('uam', 'audit-logs-list', 'canView') }
+        { to: '/uam/users', icon: <RiTeamLine />, label: 'Users', show: hasPermission('uam', 'users-list', 'canView') && isModuleEnabled('uam') },
+        { to: '/uam/roles', icon: <RiShieldUserLine />, label: 'Roles', show: hasPermission('roles', 'roles-list', 'canView') && isModuleEnabled('uam') },
+        { to: '/uam/permissions', icon: <RiKey2Line />, label: 'Permissions', show: hasPermission('permissions', 'permissions-list', 'canView') && isModuleEnabled('uam') },
+        { to: '/audit-logs', icon: <RiFileList2Line />, label: 'Audit Logs', show: hasPermission('uam', 'audit-logs-list', 'canView') && isModuleEnabled('uam') }
       ]
     },
     {
@@ -46,36 +47,43 @@ const Sidebar = ({ mobileOpen, onClose }) => {
     },
     {
       section: 'Sales', items: [
-        { to: '/leads', icon: <RiTargetLine />, label: 'Leads', show: hasPermission('leads', 'leads-list', 'canView') },
-        { to: '/quotation', icon: <RiFilePaper2Line />, label: 'Quotation', show: hasPermission('quotations', 'quotations-list', 'canView') },
-        { to: '/performance', icon: <RiBarChart2Line />, label: 'Performance', show: hasPermission('performance', 'performance-view', 'canView') },
-        { to: '/leaderboard', icon: <RiTrophyLine />, label: 'Leaderboard', show: hasPermission('performance', 'leaderboard-view', 'canView') },
-        { to: '/closed-sales', icon: <RiCheckboxCircleLine />, label: 'Closed Sales', show: hasPermission('closed_sales', ['closed-sales-list', 'closed-sales-all'], 'canView') }
+        { to: '/leads', icon: <RiTargetLine />, label: 'Leads', show: hasPermission('leads', 'leads-list', 'canView') && isModuleEnabled('leads') },
+        { to: '/quotation', icon: <RiFilePaper2Line />, label: 'Quotation', show: hasPermission('quotations', 'quotations-list', 'canView') && isModuleEnabled('quotations') },
+        { to: '/performance', icon: <RiBarChart2Line />, label: 'Performance', show: hasPermission('performance', 'performance-view', 'canView') && isModuleEnabled('performance') },
+        { to: '/leaderboard', icon: <RiTrophyLine />, label: 'Leaderboard', show: hasPermission('performance', 'leaderboard-view', 'canView') && isModuleEnabled('leaderboard') },
+        { to: '/closed-sales', icon: <RiCheckboxCircleLine />, label: getTerm('dealLabel', 'Closed Sales'), show: hasPermission('closed_sales', ['closed-sales-list', 'closed-sales-all'], 'canView') && isModuleEnabled('closed_sales') }
       ]
     },
     {
       section: 'Lead Settings', items: [
-        { to: '/lead-fields', icon: <RiSettings4Line />, label: 'Lead Fields', show: Boolean(user?.isSuperAdmin || hasPermission('leads', 'lead-fields', 'canView')) }
+        { to: '/lead-fields', icon: <RiSettings4Line />, label: 'Lead Fields', show: Boolean(user?.isSuperAdmin || hasPermission('leads', 'lead-fields', 'canView')) && isModuleEnabled('leads') }
       ]
     },
     {
-      section: 'Design', items: [
-        { to: '/design', icon: <RiDraftLine />, label: 'Design Orders', show: hasPermission('design', 'design-list', 'canView') },
-        { to: '/my-projects', icon: <RiPaletteLine />, label: 'My Projects', show: hasPermission('design', 'my-projects-list', 'canView') },
-        { to: '/completed-models', icon: <RiCheckDoubleLine />, label: 'Completed Models', show: hasPermission('design', 'completed-models-list', 'canView') }
+      section: getTerm('opsLabel', 'Design'), items: [
+        { to: '/design', icon: <RiDraftLine />, label: getTerm('opsLabel', 'Design Orders'), show: hasPermission('design', 'design-list', 'canView') && isModuleEnabled('design') },
+        { to: '/my-projects', icon: <RiPaletteLine />, label: 'My Projects', show: hasPermission('design', 'my-projects-list', 'canView') && isModuleEnabled('design') },
+        { to: '/completed-models', icon: <RiCheckDoubleLine />, label: 'Completed Models', show: hasPermission('design', 'completed-models-list', 'canView') && isModuleEnabled('design') }
       ]
     },
     {
       section: 'HR Management', items: [
-        { to: '/attendance', icon: <RiCalendarLine />, label: 'Attendance Portal', show: hasPermission('attendance', ['attendance-list', 'attendance-team', 'attendance-all-departments'], 'canView') },
-        { to: '/leaves', icon: <RiFileList2Line />, label: 'Leave Portal', show: hasPermission('attendance', ['attendance-list', 'attendance-team', 'attendance-all-departments'], 'canView') },
-        { to: '/staff-summary', icon: <RiUserStarLine />, label: 'Staff & Salary Summary', show: hasPermission('uam', ['staff-summary', 'staff-summary-dept', 'staff-summary-all', 'users-list'], 'canView') }
+        { to: '/attendance', icon: <RiCalendarLine />, label: 'Attendance Portal', show: hasPermission('attendance', ['attendance-list', 'attendance-team', 'attendance-all-departments'], 'canView') && isModuleEnabled('attendance') },
+        { to: '/leaves', icon: <RiFileList2Line />, label: 'Leave Portal', show: hasPermission('attendance', ['attendance-list', 'attendance-team', 'attendance-all-departments'], 'canView') && isModuleEnabled('attendance') },
+        { to: '/payslips', icon: <RiFileList2Line />, label: 'Payslips', show: hasPermission('attendance', ['attendance-payslip', 'attendance-payslip-team', 'attendance-payslip-all'], 'canView') && isModuleEnabled('attendance') },
+        { to: '/staff-summary', icon: <RiUserStarLine />, label: 'Staff & Salary Summary', show: hasPermission('uam', ['staff-summary', 'staff-summary-dept', 'staff-summary-all', 'users-list'], 'canView') && isModuleEnabled('uam') }
       ]
     },
     {
       section: 'Collaboration', items: [
-        { to: '/chat', icon: <RiChat3Line />, label: 'Chat Room', show: hasPermission('chat', 'chat-room', 'canView') },
-        { to: '/chat-settings', icon: <RiSettings4Line />, label: 'Chat Workspaces', show: hasPermission('chat', 'chat-workspaces', 'canView') }
+        { to: '/chat', icon: <RiChat3Line />, label: 'Chat Room', show: hasPermission('chat', 'chat-room', 'canView') && isModuleEnabled('chat') },
+        { to: '/chat-settings', icon: <RiSettings4Line />, label: 'Chat Workspaces', show: hasPermission('chat', 'chat-workspaces', 'canView') && isModuleEnabled('chat') }
+      ]
+    },
+    {
+      section: 'SaaS & Billing', items: [
+        { to: '/saas-billing', icon: <RiBarChart2Line />, label: 'Plan & Billing', show: hasPermission('saas', 'saas-billing', 'canView') },
+        { to: '/saas-tenants', icon: <RiBuilding2Line />, label: 'SaaS Tenants & MRR', show: Boolean(user?.isSuperAdmin && hasPermission('saas', 'saas-tenants', 'canView')) }
       ]
     }
   ];

@@ -1,7 +1,7 @@
 import { useState, useRef } from 'react';
 import toast from 'react-hot-toast';
 import { 
-  RiUserLine, RiMailLine, RiBuildingLine, RiShieldLine, RiLockPasswordLine, RiUploadCloud2Line, RiDeleteBin6Line, RiSave2Line, RiNotification3Line, RiCheckLine 
+  RiUserLine, RiMailLine, RiBuildingLine, RiShieldLine, RiLockPasswordLine, RiUploadCloud2Line, RiDeleteBin6Line, RiSave2Line, RiNotification3Line, RiCheckLine, RiCalendarLine 
 } from 'react-icons/ri';
 import AppLayout from '../components/AppLayout';
 import { useAuth } from '../context/AuthContext';
@@ -9,11 +9,15 @@ import api from '../api/axios';
 import { subscribeToWebPush, sendTestWebPush } from '../utils/webPushManager';
 
 const ProfilePage = () => {
-  const { user, updateUser } = useAuth();
+  const { user, updateUser, hasPermission } = useAuth();
   const fileInputRef = useRef(null);
+
+  const canViewJoiningDate = hasPermission('uam', 'profile-joining-date', 'canView');
+  const canEditJoiningDate = hasPermission('uam', 'profile-joining-date', 'canEdit');
 
   // Profile Form State
   const [name, setName] = useState(user?.name || '');
+  const [joiningDate, setJoiningDate] = useState(user?.joiningDate ? String(user.joiningDate).slice(0, 10) : '');
   const [avatar, setAvatar] = useState(user?.avatar || null);
   const [saving, setSaving] = useState(false);
 
@@ -102,6 +106,7 @@ const ProfilePage = () => {
       const payload = {
         name,
         avatar,
+        ...(canEditJoiningDate ? { joiningDate: joiningDate || null } : {}),
         currentPassword: newPassword ? currentPassword : undefined,
         newPassword: newPassword ? newPassword : undefined
       };
@@ -367,6 +372,22 @@ const ProfilePage = () => {
                       style={{ background: 'var(--bg-secondary)', cursor: 'not-allowed' }}
                     />
                   </div>
+
+                  {canViewJoiningDate && (
+                    <div className="form-group">
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', fontWeight: 700, marginBottom: 8, color: 'var(--text-secondary)' }}>
+                        <RiCalendarLine style={{ color: 'var(--accent)' }} /> Joining Date
+                      </label>
+                      <input
+                        type="date"
+                        className="form-control"
+                        value={joiningDate}
+                        onChange={e => setJoiningDate(e.target.value)}
+                        disabled={!canEditJoiningDate}
+                        style={!canEditJoiningDate ? { background: 'var(--bg-secondary)', cursor: 'not-allowed' } : {}}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
 

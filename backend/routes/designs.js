@@ -3,7 +3,7 @@ const router = express.Router();
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
-const { DesignOrder, Lead, User, Permission } = require('../models');
+const { DesignOrder, Lead, User, Permission, Company } = require('../models');
 const { protect } = require('../middleware/auth');
 const { checkPermission } = require('../middleware/permission');
 const { Op } = require('sequelize');
@@ -434,16 +434,41 @@ router.get('/:id/completed-model', async (req, res) => {
   }
 });
 
+const getCompanyFilterClause = (req) => {
+  const isSuper = req.user.isSuperAdmin || req.user.role?.level === 'super_admin';
+  const allowedCompanyIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+    ? req.user.companyIds
+    : (req.user.companyId ? [req.user.companyId] : []);
+  const requestedCompanyId = req.query.companyId;
+  if (!isSuper) {
+    if (allowedCompanyIds.length === 0) return '00000000-0000-0000-0000-000000000000';
+    if (requestedCompanyId && requestedCompanyId !== 'all') {
+      return allowedCompanyIds.includes(requestedCompanyId)
+        ? requestedCompanyId
+        : '00000000-0000-0000-0000-000000000000';
+    }
+    return { [Op.in]: allowedCompanyIds };
+  }
+  if (requestedCompanyId && requestedCompanyId !== 'all') return requestedCompanyId;
+  return null;
+};
+
 // @route  GET /api/designs/my
 router.get('/my', checkPermission('design', 'my-projects-list', 'canView'), async (req, res) => {
   try {
+    const companyClause = getCompanyFilterClause(req);
     const orders = await DesignOrder.findAll({
       where: {
         assignedDesignerId: req.user.id,
         organizationId: req.user.organizationId || null
       },
       include: [
-        { model: Lead, as: 'lead', attributes: ['id', 'name', 'companyName', 'phone', 'email'] },
+        {
+          model: Lead,
+          as: 'lead',
+          attributes: ['id', 'name', 'companyName', 'phone', 'email', 'companyId'],
+          ...(companyClause ? { where: { companyId: companyClause }, required: true } : {})
+        },
         { model: User, as: 'submitter', attributes: ['id', 'name', 'email'] }
       ],
       order: [['updatedAt', 'DESC']]
@@ -458,16 +483,22 @@ router.get('/my', checkPermission('design', 'my-projects-list', 'canView'), asyn
 router.get('/', checkPermission('design', 'design-list', 'canView'), async (req, res) => {
   try {
     const isSuper = req.user.isSuperAdmin || req.user.role?.level === 'super_admin';
+    const companyClause = getCompanyFilterClause(req);
 
     // Auto-sync any leads with status 'requirement_received' that don't have a DesignOrder yet
+    // ONLY for companies where 'design' module is enabled!
     const pendingReqLeads = await Lead.findAll({
       where: {
         status: 'requirement_received',
         ...(!isSuper && req.user.organizationId ? { organizationId: req.user.organizationId } : {})
-      }
+      },
+      include: [{ model: Company, as: 'company', attributes: ['id', 'enabledModules'] }]
     });
 
     for (const l of pendingReqLeads) {
+      if (Array.isArray(l.company?.enabledModules) && !l.company.enabledModules.includes('design')) {
+        continue;
+      }
       const exists = await DesignOrder.findOne({ where: { leadId: l.id } });
       if (!exists) {
         await DesignOrder.create({
@@ -486,7 +517,12 @@ router.get('/', checkPermission('design', 'design-list', 'canView'), async (req,
     const orders = await DesignOrder.findAll({
       where,
       include: [
-        { model: Lead, as: 'lead', attributes: ['id', 'name', 'companyName', 'phone', 'email'] },
+        {
+          model: Lead,
+          as: 'lead',
+          attributes: ['id', 'name', 'companyName', 'phone', 'email', 'companyId'],
+          ...(companyClause ? { where: { companyId: companyClause }, required: true } : {})
+        },
         { model: User, as: 'submitter', attributes: ['id', 'name', 'email'] },
         { model: User, as: 'designer', attributes: ['id', 'name', 'email'] }
       ],
@@ -734,12 +770,18 @@ router.delete('/:id/complete-files/:fileIndex', async (req, res) => {
 router.get('/completed-models', checkPermission('design', 'completed-models-list', 'canView'), async (req, res) => {
   try {
     const scopeWhere = await buildScopeWhere(req.user);
+    const companyClause = getCompanyFilterClause(req);
     const orders = await DesignOrder.findAll({
       where: { ...scopeWhere, status: 'completed' },
       include: [
         { model: User, as: 'submitter', attributes: ['id', 'name', 'email'] },
         { model: User, as: 'designer', attributes: ['id', 'name', 'email'] },
-        { model: Lead, as: 'lead', attributes: ['id', 'name', 'companyName', 'phone', 'email'] }
+        {
+          model: Lead,
+          as: 'lead',
+          attributes: ['id', 'name', 'companyName', 'phone', 'email', 'companyId'],
+          ...(companyClause ? { where: { companyId: companyClause }, required: true } : {})
+        }
       ],
       order: [['completedAt', 'DESC'], ['updatedAt', 'DESC']]
     });

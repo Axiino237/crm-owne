@@ -3,9 +3,8 @@ const { Permission } = require('../models');
 const checkPermission = (module, screen, action = 'canView') => {
   return async (req, res, next) => {
     try {
-      // Safety guard: only prevent locking out the permissions configuration screens themselves
-      const isPermManager = module === 'permissions' && ['permissions-list', 'permission-edit'].includes(screen);
-      if (req.user && req.user.isSuperAdmin && isPermManager) {
+      // Super Admin always has full access across all modules/screens
+      if (req.user && (req.user.isSuperAdmin || req.user.role?.level === 'super_admin')) {
         return next();
       }
 

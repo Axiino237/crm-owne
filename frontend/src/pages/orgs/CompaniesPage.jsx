@@ -6,13 +6,36 @@ import PaginationBar from '../../components/PaginationBar';
 import api from '../../api/axios';
 import DeleteDependencyModal from '../../components/DeleteDependencyModal';
 
+const COMPANY_MODULES = [
+  { key: 'dashboard',    label: '🏠 Dashboard' },
+  { key: 'leads',        label: '🎯 Leads & Fields' },
+  { key: 'quotations',   label: '📄 Quotations' },
+  { key: 'performance',  label: '📊 Performance' },
+  { key: 'leaderboard',  label: '🏆 Leaderboard' },
+  { key: 'closed_sales',  label: '✅ Closed Sales' },
+  { key: 'vendor_payout', label: '💸 Project Expenses (Closed Sales)' },
+  { key: 'design',        label: '🎨 Design & 3D Models' },
+  { key: 'attendance',   label: '📅 Attendance & Leaves' },
+  { key: 'chat',         label: '💬 Team Chat' },
+  { key: 'uam',          label: '👥 Staff & UAM' },
+];
+
 const CompanyModal = ({ company, onClose, onSaved }) => {
   const [form, setForm] = useState({
     name: company?.name || '', code: company?.code || '',
     organizationId: company?.organization?.id || '',
     description: company?.description || '', address: company?.address || '',
     phone: company?.phone || '', email: company?.email || '',
-    website: company?.website || '', isActive: company?.isActive ?? true
+    website: company?.website || '', isActive: company?.isActive ?? true,
+    industryType: company?.industryType || 'general',
+    terminology: company?.terminology || {
+      sourceLabel: 'Campaign / Source',
+      opsLabel: 'Operations',
+      targetDateLabel: 'Target Date',
+      dealLabel: 'Closed Deals',
+      expenseLabel: 'Project Expenses'
+    },
+    enabledModules: Array.isArray(company?.enabledModules) ? company.enabledModules : COMPANY_MODULES.map(m => m.key)
   });
   const [orgs, setOrgs] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -27,6 +50,7 @@ const CompanyModal = ({ company, onClose, onSaved }) => {
     try {
       if (company) { await api.put(`/companies/${company.id}`, { ...form, organizationId: form.organizationId }); toast.success('Company updated!'); }
       else { await api.post('/companies', form); toast.success('Company created!'); }
+      window.dispatchEvent(new Event('crm_companies_updated'));
       onSaved();
     } catch (err) { setError(err.response?.data?.message || 'Operation failed'); }
     setLoading(false);
@@ -77,6 +101,109 @@ const CompanyModal = ({ company, onClose, onSaved }) => {
               <div className="form-group">
                 <label className="form-label">Website</label>
                 <input className="form-control" value={form.website} onChange={f('website')} id="company-website" />
+              </div>
+            </div>
+            <div className="grid-2">
+              <div className="form-group">
+                <label className="form-label">Industry Template</label>
+                <select
+                  className="form-control"
+                  value={form.industryType}
+                  onChange={(e) => {
+                    const ind = e.target.value;
+                    const presets = {
+                      general: { sourceLabel: 'Campaign / Source', opsLabel: 'Operations', targetDateLabel: 'Target Date', dealLabel: 'Closed Deals', expenseLabel: 'Project Expenses' },
+                      real_estate: { sourceLabel: 'Property / Project', opsLabel: 'Site Visits & Docs', targetDateLabel: 'Possession Date', dealLabel: 'Booked Units', expenseLabel: 'Broker Commission' },
+                      matrimony: { sourceLabel: 'Branch / Source', opsLabel: 'Verification & Matches', targetDateLabel: 'Follow-up Date', dealLabel: 'Paid Memberships', expenseLabel: 'Partner Payout' },
+                      tech: { sourceLabel: 'Lead Campaign', opsLabel: 'Project Delivery', targetDateLabel: 'Go-Live Date', dealLabel: 'Active Contracts', expenseLabel: 'Cloud / Vendor Cost' },
+                      fabrication: { sourceLabel: 'Expo / Tender', opsLabel: 'Design Orders', targetDateLabel: 'Production Date', dealLabel: 'Closed Sales', expenseLabel: 'Project Expenses' }
+                    };
+                    setForm(p => ({ ...p, industryType: ind, terminology: presets[ind] || presets.general }));
+                  }}
+                >
+                  <option value="general">General B2B</option>
+                  <option value="real_estate">Real Estate & Builders</option>
+                  <option value="matrimony">Matrimony & Matchmaking</option>
+                  <option value="tech">Tech / IT & Agencies</option>
+                  <option value="fabrication">Fabrication, Interior & Expo</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Operations / Fulfillment Label</label>
+                <input
+                  className="form-control"
+                  value={form.terminology?.opsLabel || ''}
+                  onChange={e => setForm(p => ({ ...p, terminology: { ...(p.terminology || {}), opsLabel: e.target.value } }))}
+                  placeholder="e.g. Site Visits / Design Orders"
+                />
+              </div>
+            </div>
+            <div className="grid-2">
+              <div className="form-group">
+                <label className="form-label">Deals / Billing Label</label>
+                <input
+                  className="form-control"
+                  value={form.terminology?.dealLabel || ''}
+                  onChange={e => setForm(p => ({ ...p, terminology: { ...(p.terminology || {}), dealLabel: e.target.value } }))}
+                  placeholder="e.g. Booked Units / Closed Sales"
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Lead Source Label</label>
+                <input
+                  className="form-control"
+                  value={form.terminology?.sourceLabel || ''}
+                  onChange={e => setForm(p => ({ ...p, terminology: { ...(p.terminology || {}), sourceLabel: e.target.value } }))}
+                  placeholder="e.g. Property / Expo / Campaign"
+                />
+              </div>
+            </div>
+            <div className="form-group" style={{ marginTop: 8 }}>
+              <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>Enabled Modules / Screens for this Company</span>
+                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 500 }}>
+                  Uncheck modules not needed for this company
+                </span>
+              </label>
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))',
+                gap: 8,
+                padding: 12,
+                background: 'var(--bg-secondary)',
+                border: '1px solid var(--border)',
+                borderRadius: 10
+              }}>
+                {COMPANY_MODULES.map(mod => {
+                  const checked = form.enabledModules.includes(mod.key);
+                  return (
+                    <label
+                      key={mod.key}
+                      style={{
+                        display: 'flex', alignItems: 'center', gap: 8,
+                        padding: '6px 10px', borderRadius: 8, cursor: 'pointer',
+                        background: checked ? 'rgba(56, 189, 248, 0.1)' : 'transparent',
+                        border: `1px solid ${checked ? 'rgba(56, 189, 248, 0.35)' : 'var(--border)'}`,
+                        fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)'
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          setForm(p => ({
+                            ...p,
+                            enabledModules: checked
+                              ? p.enabledModules.filter(k => k !== mod.key)
+                              : [...p.enabledModules, mod.key]
+                          }));
+                        }}
+                        style={{ accentColor: 'var(--accent)', width: 15, height: 15 }}
+                      />
+                      <span>{mod.label}</span>
+                    </label>
+                  );
+                })}
               </div>
             </div>
           </div>

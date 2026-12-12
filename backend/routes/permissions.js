@@ -40,7 +40,7 @@ const MODULE_SCREENS = {
     'top-performers-widget',
     'upcoming-expos-widget'
   ],
-  uam: ['users-list', 'user-create', 'user-edit', 'audit-logs-list', 'staff-summary', 'staff-summary-dept', 'staff-summary-all'],
+  uam: ['users-list', 'user-create', 'user-edit', 'audit-logs-list', 'staff-summary', 'staff-summary-dept', 'staff-summary-all', 'profile-joining-date'],
   roles: ['roles-list', 'role-create', 'role-edit'],
   permissions: ['permissions-list', 'permission-edit'],
   organizations: ['organizations-list', 'organization-create', 'organization-edit'],
@@ -80,11 +80,15 @@ const MODULE_SCREENS = {
     'attendance-my-corrections',
     'attendance-correction-approvals',
     'attendance-payroll',
+    'attendance-payslip',
+    'attendance-payslip-team',
+    'attendance-payslip-all',
     'attendance-team',
     'attendance-all-departments',
     'attendance-holidays'
   ],
-  chat: ['chat-room', 'chat-workspaces']
+  chat: ['chat-room', 'chat-workspaces'],
+  saas: ['saas-billing', 'saas-tenants']
 };
 
 // @desc    Get permissions for a role

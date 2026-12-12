@@ -5,6 +5,7 @@ const { protect } = require('../middleware/auth');
 const { checkPermission } = require('../middleware/permission');
 const { Op } = require('sequelize');
 const { getDeptHeadScope } = require('../utils/departmentScope');
+const { calculateMonthlyPayroll } = require('../utils/payrollCalculator');
 
 router.use(protect);
 
@@ -296,6 +297,18 @@ router.get('/my-summary', async (req, res) => {
       }
     });
     const latePenaltyUnits = Math.floor(criticalLateCount / 5);
+    const userMonthlyQuota = parseInt(req.user.monthlyLeaveQuota, 10) || 1;
+    const approvedThisMonthDays = leaves
+      .filter(l => l.status === 'approved')
+      .reduce((sum, l) => {
+        if (l.leaveDuration === 'half_day') return sum + 0.5;
+        const s = new Date(Math.max(new Date(l.startDate), new Date(monthStart)));
+        const e = new Date(Math.min(new Date(l.endDate), new Date(monthEnd)));
+        return sum + Math.max(1, Math.round((e - s) / (1000 * 60 * 60 * 24)) + 1);
+      }, 0);
+    const remQuotaForLate = Math.max(0, userMonthlyQuota - approvedThisMonthDays);
+    const lateQuotaDeductionDays = Math.min(latePenaltyUnits, remQuotaForLate);
+    const lateSalaryDeductionDays = Math.max(0, latePenaltyUnits - lateQuotaDeductionDays);
 
     res.json({ 
       success: true, 
@@ -314,7 +327,9 @@ router.get('/my-summary', async (req, res) => {
       managedDeptIds: deptScope.managedDeptIds,
       criticalLateCount,
       normalLateCount,
-      latePenaltyUnits
+      latePenaltyUnits,
+      lateQuotaDeductionDays,
+      lateSalaryDeductionDays
     });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error retrieving summary', error: error.message });
@@ -408,7 +423,7 @@ router.get('/team-today', async (req, res) => {
 
     const deptUsers = await User.findAll({
       where: userWhere,
-      attributes: ['id', 'name', 'email'],
+      attributes: ['id', 'name', 'email', 'attendanceRequired', 'joiningDate', 'createdAt', 'organizationId'],
       include: [
         { model: Department, as: 'department', attributes: ['id', 'name'] },
         { model: Role, as: 'role', attributes: ['id', 'name'] }
@@ -461,6 +476,16 @@ router.get('/team-today', async (req, res) => {
       raw: true
     }) : [];
 
+    const holidayWhere = {
+      date: { [Op.between]: [effectiveStartDate, effectiveEndDate] }
+    };
+    if (req.user.organizationId && !req.user.isSuperAdmin) {
+      holidayWhere[Op.or] = [{ organizationId: req.user.organizationId }, { organizationId: null }];
+    }
+    const holidays = await Holiday.findAll({ where: holidayWhere, raw: true });
+    const holidayMap = new Map();
+    holidays.forEach(h => holidayMap.set(String(h.date), h));
+
     let teamAttendance = [];
 
     if (!isRange) {
@@ -468,6 +493,7 @@ router.get('/team-today', async (req, res) => {
       const [sYear, sMonth, sDay] = effectiveStartDate.split('-').map(Number);
       const dayOfWeek = new Date(sYear, sMonth - 1, sDay).getDay();
       const isSunday = dayOfWeek === 0;
+      const holiday = holidayMap.get(effectiveStartDate);
 
       // Single Day mapping: show all scoped users
       teamAttendance = deptUsers.map(user => {
@@ -495,6 +521,13 @@ router.get('/team-today', async (req, res) => {
             checkIn: null,
             checkOut: null,
             notes: 'Sunday Weekly Off'
+          } : (holiday ? {
+            id: `holiday_${user.id}_${effectiveStartDate}`,
+            date: effectiveStartDate,
+            status: 'holiday',
+            checkIn: null,
+            checkOut: null,
+            notes: holiday.name || 'Public Holiday'
           } : (leave ? {
             id: `leave_${leave.id}`,
             date: effectiveStartDate,
@@ -502,68 +535,144 @@ router.get('/team-today', async (req, res) => {
             checkIn: null,
             checkOut: null,
             notes: leave.leaveType ? `Approved ${leave.leaveType} leave` : 'On Leave'
-          } : null))
+          } : null)))
         };
       });
     } else {
-      // Date Range / Month: show all attendance logs in the range
-      const deptUserMap = new Map();
-      deptUsers.forEach(u => deptUserMap.set(u.id, u));
+      // Date Range / Month: show logs + Sundays + Holidays + Approved Leaves + Missed Working Days (Absent)
+      const logLookup = new Map();
+      attendanceLogs.forEach(l => logLookup.set(`${l.userId}_${l.date}`, l));
 
-      attendanceLogs.forEach(log => {
-        const user = deptUserMap.get(log.userId);
-        if (user) {
-          teamAttendance.push({
-            id: `${user.id}_${log.date}_${log.id}`,
-            userId: user.id,
-            date: log.date,
-            name: user.name,
-            email: user.email,
-            department: user.department?.name || 'Unassigned',
-            role: user.role?.name || 'User',
-            log: {
-              id: log.id,
-              date: log.date,
-              status: log.status,
-              checkIn: log.checkIn,
-              checkOut: log.checkOut,
-              notes: log.notes
-            }
-          });
-        }
-      });
+      const maxDateStr = effectiveEndDate > todayStr ? todayStr : effectiveEndDate;
+      const [sy, sm, sd] = effectiveStartDate.split('-').map(Number);
+      const [ey, em, ed] = maxDateStr.split('-').map(Number);
+      const startDt = new Date(sy, sm - 1, sd);
+      const endDt = new Date(ey, em - 1, ed);
 
-      // Add approved leaves
-      approvedLeaves.forEach(leave => {
-        const user = deptUserMap.get(leave.userId);
-        if (user) {
-          const s = new Date(leave.startDate) < new Date(effectiveStartDate) ? new Date(effectiveStartDate) : new Date(leave.startDate);
-          const e = new Date(leave.endDate) > new Date(effectiveEndDate) ? new Date(effectiveEndDate) : new Date(leave.endDate);
-          for (let d = new Date(s); d <= e; d.setDate(d.getDate() + 1)) {
-            const dateStr = d.toISOString().split('T')[0];
-            const alreadyHasLog = teamAttendance.some(t => t.userId === user.id && t.date === dateStr);
-            if (!alreadyHasLog) {
-              teamAttendance.push({
-                id: `leave_${leave.id}_${dateStr}`,
-                userId: user.id,
-                date: dateStr,
-                name: user.name,
-                email: user.email,
-                department: user.department?.name || 'Unassigned',
-                role: user.role?.name || 'User',
-                log: {
-                  id: `leave_${leave.id}_${dateStr}`,
-                  date: dateStr,
-                  status: 'on_leave',
-                  checkIn: null,
-                  checkOut: null,
-                  notes: leave.leaveType ? `Approved ${leave.leaveType} leave` : 'On Leave'
-                }
-              });
-            }
+      for (let d = new Date(endDt); d >= startDt; d.setDate(d.getDate() - 1)) {
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        const dateStr = `${y}-${m}-${day}`;
+        const isSunday = d.getDay() === 0;
+        const holiday = holidayMap.get(dateStr);
+
+        deptUsers.forEach(user => {
+          const joinedStr = (user.joiningDate ? String(user.joiningDate).slice(0, 10) : (user.createdAt ? getLocalDateString(new Date(user.createdAt)) : null));
+          if (joinedStr && dateStr < joinedStr) return;
+
+          const log = logLookup.get(`${user.id}_${dateStr}`);
+          if (log) {
+            teamAttendance.push({
+              id: `${user.id}_${dateStr}_${log.id}`,
+              userId: user.id,
+              date: dateStr,
+              name: user.name,
+              email: user.email,
+              department: user.department?.name || 'Unassigned',
+              role: user.role?.name || 'User',
+              isSunday,
+              log: {
+                id: log.id,
+                date: log.date,
+                status: log.status,
+                checkIn: log.checkIn,
+                checkOut: log.checkOut,
+                notes: isSunday ? (log.notes || 'Sunday Duty') : log.notes
+              }
+            });
+            return;
           }
-        }
-      });
+
+          if (isSunday) {
+            teamAttendance.push({
+              id: `sunday_${user.id}_${dateStr}`,
+              userId: user.id,
+              date: dateStr,
+              name: user.name,
+              email: user.email,
+              department: user.department?.name || 'Unassigned',
+              role: user.role?.name || 'User',
+              isSunday: true,
+              log: {
+                id: `sunday_${user.id}_${dateStr}`,
+                date: dateStr,
+                status: 'weekly_off',
+                checkIn: null,
+                checkOut: null,
+                notes: 'Sunday Weekly Off'
+              }
+            });
+            return;
+          }
+
+          if (holiday) {
+            teamAttendance.push({
+              id: `holiday_${user.id}_${dateStr}`,
+              userId: user.id,
+              date: dateStr,
+              name: user.name,
+              email: user.email,
+              department: user.department?.name || 'Unassigned',
+              role: user.role?.name || 'User',
+              isSunday: false,
+              log: {
+                id: `holiday_${user.id}_${dateStr}`,
+                date: dateStr,
+                status: 'holiday',
+                checkIn: null,
+                checkOut: null,
+                notes: holiday.name || 'Public Holiday'
+              }
+            });
+            return;
+          }
+
+          const leave = approvedLeaves.find(l => l.userId === user.id && dateStr >= l.startDate && dateStr <= l.endDate);
+          if (leave) {
+            teamAttendance.push({
+              id: `leave_${leave.id}_${dateStr}`,
+              userId: user.id,
+              date: dateStr,
+              name: user.name,
+              email: user.email,
+              department: user.department?.name || 'Unassigned',
+              role: user.role?.name || 'User',
+              isSunday: false,
+              log: {
+                id: `leave_${leave.id}_${dateStr}`,
+                date: dateStr,
+                status: 'on_leave',
+                checkIn: null,
+                checkOut: null,
+                notes: leave.leaveType ? `Approved ${leave.leaveType} leave` : 'On Leave'
+              }
+            });
+            return;
+          }
+
+          if (dateStr < todayStr && user.attendanceRequired !== false) {
+            teamAttendance.push({
+              id: `absent_${user.id}_${dateStr}`,
+              userId: user.id,
+              date: dateStr,
+              name: user.name,
+              email: user.email,
+              department: user.department?.name || 'Unassigned',
+              role: user.role?.name || 'User',
+              isSunday: false,
+              log: {
+                id: `absent_${user.id}_${dateStr}`,
+                date: dateStr,
+                status: 'absent',
+                checkIn: null,
+                checkOut: null,
+                notes: 'Absent'
+              }
+            });
+          }
+        });
+      }
 
       // Sort by date DESC, then name ASC
       teamAttendance.sort((a, b) => {
@@ -1398,7 +1507,7 @@ router.get('/payroll-summary', async (req, res) => {
 
     const users = await User.findAll({
       where: userWhere,
-      attributes: ['id', 'name', 'email', 'avatar', 'baseSalary', 'monthlyLeaveQuota', 'organizationId', 'attendanceRequired'],
+      attributes: ['id', 'name', 'email', 'avatar', 'baseSalary', 'monthlyLeaveQuota', 'organizationId', 'attendanceRequired', 'joiningDate', 'createdAt'],
       include: [
         { model: Role, as: 'role', attributes: ['id', 'name'] },
         { model: Department, as: 'department', attributes: ['id', 'name'] },
@@ -1429,77 +1538,28 @@ router.get('/payroll-summary', async (req, res) => {
       }
     });
 
-    // Calculate per-employee breakdown
-    const employees = users.map(emp => {
-      const baseSalary = parseFloat(emp.baseSalary) || 0;
-      const monthlyQuota = parseInt(emp.monthlyLeaveQuota, 10) || 1;
-      const perDaySalary = baseSalary > 0 ? (baseSalary / daysInMonth) : 0;
+    // Fetch holidays for this month
+    const payrollHolidayWhere = { date: { [Op.between]: [startDate, endDate] } };
+    if (orgId) payrollHolidayWhere[Op.or] = [{ organizationId: orgId }, { organizationId: null }];
+    const payrollHolidays = await Holiday.findAll({ where: payrollHolidayWhere, attributes: ['date'], raw: true });
+    const holidayDates = payrollHolidays.map(h => h.date);
 
+    // Calculate per-employee breakdown using shared payroll calculator
+    const employees = users.map(emp => {
       const empLogs = attendanceLogs.filter(l => l.userId === emp.id);
       const empLeaves = approvedLeaves.filter(l => l.userId === emp.id);
 
-      const presentDays = empLogs.filter(l => l.status === 'present' || l.status === 'late').length;
-      const absentDays = empLogs.filter(l => l.status === 'absent').length;
-
-      // ── CRITICAL LATE CALCULATION (> 09:45 AM cutoff, excluding Sundays) ──
-      // Rule: 09:30 - 09:45 is marked late but ZERO salary or leave penalty.
-      // Strictly after 09:45 AM: Every 5 days in a month = 1 leave quota cut.
-      // Since monthly quota is 1, 10 days late = 1 leave quota cut + 1 day salary cut directly.
-      let criticalLateDays = 0;
-      let normalLateDays = 0;
-      empLogs.forEach(l => {
-        if (!l.checkIn) return;
-        const logDate = new Date(l.date || l.checkIn);
-        if (logDate.getDay() === 0) return; // Skip Sundays (voluntary overtime / duty)
-        const checkInIST = new Date(l.checkIn).toLocaleTimeString('en-GB', {
-          timeZone: TIMEZONE,
-          hour12: false,
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit'
-        });
-        if (checkInIST > '09:45:59') {
-          criticalLateDays++;
-        } else if (checkInIST > '09:30:59') {
-          normalLateDays++;
-        }
+      const calc = calculateMonthlyPayroll({
+        baseSalary: emp.baseSalary,
+        monthlyQuota: emp.monthlyLeaveQuota,
+        attendanceRequired: emp.attendanceRequired,
+        year,
+        month,
+        attendanceLogs: empLogs,
+        approvedLeaves: empLeaves,
+        holidayDates,
+        userCreatedAt: emp.joiningDate || emp.createdAt
       });
-
-      // 5 days critical late = 1 penalty unit
-      const latePenaltyUnits = Math.floor(criticalLateDays / 5);
-
-      // Count approved leave days
-      let totalApprovedLeaveDays = 0;
-      empLeaves.forEach(l => {
-        let dCount = 1;
-        if (l.leaveDuration === 'half_day') dCount = 0.5;
-        else if (l.startDate && l.endDate) {
-          const s = new Date(Math.max(new Date(l.startDate), new Date(startDate)));
-          const e = new Date(Math.min(new Date(l.endDate), new Date(endDate)));
-          dCount = Math.max(1, Math.round((e - s) / (1000 * 60 * 60 * 24)) + 1);
-        }
-        totalApprovedLeaveDays += dCount;
-      });
-
-      // Total effective leave claim (actual taken leaves + penalty units from late check-ins)
-      const totalEffectiveLeaveClaim = totalApprovedLeaveDays + latePenaltyUnits;
-
-      // Quota absorption logic:
-      // First, taken leaves consume free quota. If no leaves taken, late penalty absorbs quota.
-      const remainingQuotaBeforeLate = Math.max(0, monthlyQuota - totalApprovedLeaveDays);
-      const lateQuotaDeductionDays = Math.min(latePenaltyUnits, remainingQuotaBeforeLate);
-      const lateSalaryDeductionDays = latePenaltyUnits - lateQuotaDeductionDays;
-
-      const paidLeaveDays = Math.min(totalApprovedLeaveDays, monthlyQuota);
-      const remainingMonthlyQuota = Math.max(0, monthlyQuota - totalEffectiveLeaveClaim);
-      const leaveLOPDays = Math.max(0, totalApprovedLeaveDays - monthlyQuota);
-      const excessLeaveDays = leaveLOPDays + lateSalaryDeductionDays;
-
-      // Attendance requirement check: exempt users have 0 attendance deductions
-      const isAttReq = emp.attendanceRequired !== false;
-      const totalDeductionDays = isAttReq ? (absentDays + excessLeaveDays) : 0;
-      const totalDeductionAmount = isAttReq ? Math.round(totalDeductionDays * perDaySalary) : 0;
-      const netPayableSalary = isAttReq ? Math.max(0, Math.round(baseSalary - totalDeductionAmount)) : Math.round(baseSalary);
 
       return {
         id: emp.id,
@@ -1508,26 +1568,7 @@ router.get('/payroll-summary', async (req, res) => {
         role: emp.role?.name || 'User',
         department: emp.department?.name || 'General',
         manager: emp.manager?.name || 'None',
-        attendanceRequired: isAttReq,
-        baseSalary,
-        monthlyQuota,
-        remainingMonthlyQuota,
-        perDaySalary: Math.round(perDaySalary),
-        daysInMonth,
-        presentDays: isAttReq ? presentDays : daysInMonth,
-        absentDays: isAttReq ? absentDays : 0,
-        normalLateDays,
-        criticalLateDays,
-        latePenaltyUnits,
-        lateQuotaDeductionDays,
-        lateSalaryDeductionDays,
-        approvedLeaveDays: totalApprovedLeaveDays,
-        paidLeaveDays,
-        excessLeaveDays: isAttReq ? excessLeaveDays : 0, // Total LOP (Leave LOP + Late Penalty LOP)
-        leaveLOPDays: isAttReq ? leaveLOPDays : 0,
-        totalDeductionDays,
-        totalDeductionAmount,
-        netPayableSalary
+        ...calc
       };
     });
 

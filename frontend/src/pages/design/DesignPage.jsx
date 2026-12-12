@@ -276,7 +276,7 @@ const UploadRequirementModal = ({ order, onClose, onUploaded }) => {
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 const DesignPage = () => {
-  const { hasPermission } = useAuth();
+  const { hasPermission, selectedCompanyId } = useAuth();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [viewOrder, setViewOrder] = useState(null);
@@ -298,13 +298,14 @@ const DesignPage = () => {
   const fetchOrders = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get('/designs');
+      const q = selectedCompanyId && selectedCompanyId !== 'all' ? `?companyId=${selectedCompanyId}` : '';
+      const res = await api.get(`/designs${q}`);
       setOrders(res.data.orders || []);
     } catch {
       toast.error('Failed to load design orders');
     }
     setLoading(false);
-  }, []);
+  }, [selectedCompanyId]);
 
   const fetchDesigners = useCallback(async () => {
     try {

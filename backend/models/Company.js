@@ -38,6 +38,18 @@ const Company = sequelize.define('Company', {
     type: DataTypes.JSONB,
     defaultValue: null
   },
+  enabledModules: {
+    type: DataTypes.JSONB,
+    defaultValue: null
+  },
+  industryType: {
+    type: DataTypes.STRING(40),
+    defaultValue: 'general'
+  },
+  terminology: {
+    type: DataTypes.JSONB,
+    defaultValue: null
+  },
   chatServerId: {
     type: DataTypes.UUID,
     allowNull: true

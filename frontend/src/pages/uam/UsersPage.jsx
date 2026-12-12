@@ -462,10 +462,8 @@ const UserModal = ({ user, defaultCompanyId, onClose, onSaved }) => {
 
 /* ---- Users List Page ---- */
 const UsersPage = () => {
-  const { hasPermission } = useAuth();
+  const { hasPermission, selectedCompanyId, companies } = useAuth();
   const [users, setUsers] = useState([]);
-  const [companies, setCompanies] = useState([]);
-  const [selectedCompanyId, setSelectedCompanyId] = useState('all');
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -479,12 +477,6 @@ const UsersPage = () => {
   const canCreate = hasPermission('uam', 'users-list', 'canCreate');
   const canEdit = hasPermission('uam', 'users-list', 'canEdit');
   const canDelete = hasPermission('uam', 'users-list', 'canDelete');
-
-  useEffect(() => {
-    api.get('/companies/all')
-      .then(res => setCompanies(res.data.companies || []))
-      .catch(() => {});
-  }, []);
 
   const fetchUsers = useCallback(async () => {
     setLoading(true);
@@ -548,52 +540,6 @@ const UsersPage = () => {
       </div>
 
       <div className="card">
-        {/* Company Switcher Tabs */}
-        <div style={{
-          padding: '12px 18px',
-          borderBottom: '1px solid var(--border)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 10,
-          flexWrap: 'wrap',
-          background: 'rgba(255, 255, 255, 0.02)'
-        }}>
-          <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
-            🏢 Company:
-          </span>
-          <button
-            type="button"
-            className={`btn btn-sm ${selectedCompanyId === 'all' ? 'btn-primary' : 'btn-outline'}`}
-            onClick={() => { setSelectedCompanyId('all'); setPage(1); }}
-            style={{ borderRadius: 20, padding: '4px 14px', fontSize: '0.78rem', fontWeight: 700 }}
-          >
-            All Companies
-          </button>
-          {companies.map(c => {
-            const isSelected = selectedCompanyId === c.id;
-            const isAxiino = c.name?.toLowerCase().includes('axiino');
-            return (
-              <button
-                key={c.id}
-                type="button"
-                className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-outline'}`}
-                onClick={() => { setSelectedCompanyId(c.id); setPage(1); }}
-                style={{
-                  borderRadius: 20,
-                  padding: '4px 14px',
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  borderColor: isSelected ? undefined : (isAxiino ? 'rgba(16, 185, 129, 0.3)' : 'rgba(99, 102, 241, 0.3)'),
-                  color: isSelected ? undefined : (isAxiino ? '#10b981' : '#818cf8'),
-                  background: isSelected ? undefined : 'var(--bg-secondary)'
-                }}
-              >
-                {isAxiino ? '🚀 ' : '🏭 '} {c.name}
-              </button>
-            );
-          })}
-        </div>
-
         <div className="card-header">
           <div className="search-bar" style={{ minWidth: 200, maxWidth: 360, flex: '1 1 auto' }}>
             <RiSearchLine className="search-icon" />
