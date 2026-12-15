@@ -10,6 +10,34 @@ const { Op } = require('sequelize');
 
 router.use(protect);
 
+// Enforce organization & company isolation on all /:id DesignOrder routes
+router.param('id', async (req, res, next, id) => {
+  try {
+    const order = await DesignOrder.findByPk(id, {
+      attributes: ['id', 'organizationId', 'companyId'],
+      include: [{ model: Lead, as: 'lead', attributes: ['id', 'companyId'] }]
+    });
+    if (!order) return res.status(404).json({ success: false, message: 'Design order not found' });
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId || order.organizationId !== req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Access denied: Design order belongs to another organization' });
+      }
+      if (req.user.role?.level !== 'org_admin') {
+        const effectiveCompanyId = order.companyId || order.lead?.companyId || null;
+        const allowedCompanies = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+          ? req.user.companyIds
+          : (req.user.companyId ? [req.user.companyId] : []);
+        if (effectiveCompanyId && (allowedCompanies.length === 0 || !allowedCompanies.includes(effectiveCompanyId))) {
+          return res.status(403).json({ success: false, message: 'Access denied: Design order belongs to another company' });
+        }
+      }
+    }
+    next();
+  } catch (err) {
+    return res.status(400).json({ success: false, message: 'Invalid design order ID' });
+  }
+});
+
 // Configure multer for reference image uploads
 const uploadDir = path.join(__dirname, '../uploads/design-references');
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
@@ -23,7 +51,7 @@ const storage = multer.diskStorage({
 });
 const upload = multer({
   storage,
-  limits: { fileSize: 2 * 1024 * 1024 * 1024 }, // 2GB
+  limits: { fileSize: 50 * 1024 * 1024 }, // 50MB
   fileFilter: (_req, file, cb) => {
     const allowedExts = /\.(jpe?g|png|gif|webp|pdf|xls|xlsx|csv|doc|docx|txt)$/i;
     if (allowedExts.test(path.extname(file.originalname))) cb(null, true);
@@ -44,14 +72,14 @@ const modelStorage = multer.diskStorage({
 });
 const uploadModel = multer({
   storage: modelStorage,
-  limits: { fileSize: 2 * 1024 * 1024 * 1024 }, // 2GB per file
+  limits: { fileSize: 50 * 1024 * 1024 }, // 50MB per file
   fileFilter: (_req, file, cb) => {
-    const allowed = /\.(jpe?g|png|gif|webp|pdf|zip|rar|7z|cdr|mp4|glb|gltf|obj|fbx|stl|dwg|ai|psd|blend|skp|3ds|max|dxf|eps|svg|tiff?|raw|mov|avi|mkv|webm|step|stp|iges|igs|c4d)$/i;
+    const allowed = /\.(jpe?g|png|gif|webp|pdf|zip|rar|7z|cdr|mp4|glb|gltf|obj|fbx|stl|dwg|ai|psd|blend|skp|3ds|max|dxf|eps|tiff?|raw|mov|avi|mkv|webm|step|stp|iges|igs|c4d)$/i;
     const ext = path.extname(file.originalname).toLowerCase();
-    if (!ext || allowed.test(ext)) {
+    if (ext && allowed.test(ext)) {
       cb(null, true);
     } else {
-      cb(new Error(`File type "${ext}" not supported. Allowed formats: 3D models (GLB, GLTF, OBJ, FBX, STL, DWG, DXF, SKP, BLEND, 3DS, MAX), Design files (AI, PSD, CDR, EPS, SVG, PDF), Archives (ZIP, RAR, 7Z), Images, & Videos.`));
+      cb(new Error(`File type "${ext || 'none'}" not supported.`));
     }
   }
 });
@@ -312,7 +340,7 @@ router.post('/:id/requirement-doc', checkPermission('design', 'design-list', 'ca
 
 // @route  GET /api/designs/:id/requirement-doc
 // Stream or download requirement document (supports ?token=..., ?view=1 for inline preview)
-router.get('/:id/requirement-doc', async (req, res) => {
+router.get('/:id/requirement-doc', checkPermission('design', ['design-list', 'my-projects-list', 'completed-models-list'], 'canView'), async (req, res) => {
   try {
     const order = await DesignOrder.findByPk(req.params.id);
     if (!order) return res.status(404).json({ success: false, message: 'Design order not found' });
@@ -367,7 +395,7 @@ router.get('/:id/requirement-doc', async (req, res) => {
 
 // @route  GET /api/designs/:id/completed-model
 // Download or view completed 3D / design model file (supports ?fileIndex=..., ?view=1 for inline preview/streaming)
-router.get('/:id/completed-model', async (req, res) => {
+router.get('/:id/completed-model', checkPermission('design', ['design-list', 'my-projects-list', 'completed-models-list'], 'canView'), async (req, res) => {
   try {
     const order = await DesignOrder.findByPk(req.params.id);
     if (!order) {
@@ -490,7 +518,8 @@ router.get('/', checkPermission('design', 'design-list', 'canView'), async (req,
     const pendingReqLeads = await Lead.findAll({
       where: {
         status: 'requirement_received',
-        ...(!isSuper && req.user.organizationId ? { organizationId: req.user.organizationId } : {})
+        ...(!isSuper && req.user.organizationId ? { organizationId: req.user.organizationId } : {}),
+        ...(companyClause ? { companyId: companyClause } : {})
       },
       include: [{ model: Company, as: 'company', attributes: ['id', 'enabledModules'] }]
     });
@@ -506,6 +535,7 @@ router.get('/', checkPermission('design', 'design-list', 'canView'), async (req,
           companyName: l.companyName || l.name || 'Unnamed Company',
           exhibitionName: l.expoName || l.expoType || '',
           organizationId: l.organizationId || req.user.organizationId || null,
+          companyId: l.companyId || null,
           submittedBy: l.assignedTo || req.user.id,
           status: 'pending'
         }).catch(() => {});
@@ -546,6 +576,15 @@ router.post('/', checkPermission('design', 'design-list', 'canCreate'), upload.s
 
     if (!companyName) return res.status(400).json({ success: false, message: 'Company Name is required' });
 
+    let resolvedCompanyId = req.body.companyId || req.user.companyId || null;
+    if (leadId) {
+      const targetLead = await Lead.findByPk(leadId, { attributes: ['id', 'organizationId', 'companyId'] });
+      if (!req.user.isSuperAdmin && (!targetLead || targetLead.organizationId !== req.user.organizationId)) {
+        return res.status(403).json({ success: false, message: 'Access denied: Lead belongs to another organization' });
+      }
+      if (targetLead?.companyId) resolvedCompanyId = targetLead.companyId;
+    }
+
     const referenceImageUrl = req.file
       ? `/uploads/design-references/${req.file.filename}`
       : null;
@@ -563,6 +602,7 @@ router.post('/', checkPermission('design', 'design-list', 'canCreate'), upload.s
       requirementDocUrl,
       requirementDocName,
       organizationId: req.user.organizationId || null,
+      companyId: resolvedCompanyId,
       submittedBy: req.user.id,
       status: 'pending'
     });
@@ -612,6 +652,9 @@ router.put('/:id/status', async (req, res, next) => {
   }
 }, async (req, res) => {
   try {
+    if (!['pending', 'in_progress', 'completed'].includes(req.body.status)) {
+      return res.status(400).json({ success: false, message: 'Invalid status. Allowed: pending, in_progress, completed' });
+    }
     const order = await DesignOrder.findByPk(req.params.id);
     if (!order) return res.status(404).json({ success: false, message: 'Design order not found' });
     await order.update({ status: req.body.status });
@@ -638,11 +681,11 @@ router.put('/:id/status', async (req, res, next) => {
 
 // @route  POST /api/designs/:id/complete-model
 // Upload completed design files (supports 3D models: glb, gltf, obj, fbx, stl, dwg, skp, blend; design: ai, psd, cdr, pdf; archives & media)
-router.post('/:id/complete-model', (req, res, next) => {
+router.post('/:id/complete-model', checkPermission('design', ['design-list', 'my-projects-list'], 'canEdit'), (req, res, next) => {
   uploadModel.any()(req, res, (err) => {
     if (err) {
       if (err.code === 'LIMIT_FILE_SIZE') {
-        return res.status(400).json({ success: false, message: 'File is too large. Maximum allowed size is 2GB per file.' });
+        return res.status(400).json({ success: false, message: 'File is too large. Maximum allowed size is 50MB per file.' });
       }
       return res.status(400).json({ success: false, message: err.message || 'File upload failed. Please verify file format.' });
     }
@@ -731,7 +774,7 @@ router.post('/:id/complete-model', (req, res, next) => {
 
 // @route  DELETE /api/designs/:id/complete-files/:fileIndex
 // Delete one of the completed files from a completed order
-router.delete('/:id/complete-files/:fileIndex', async (req, res) => {
+router.delete('/:id/complete-files/:fileIndex', checkPermission('design', ['design-list', 'my-projects-list'], 'canEdit'), async (req, res) => {
   try {
     const order = await DesignOrder.findByPk(req.params.id);
     if (!order) return res.status(404).json({ success: false, message: 'Design order not found' });

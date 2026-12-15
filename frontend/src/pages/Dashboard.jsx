@@ -1418,7 +1418,7 @@ const DoubleBarSalesChart = MonthlySalesTrendChart;
 
 
 const Dashboard = () => {
-  const { user, hasPermission, selectedCompanyId, isModuleEnabled } = useAuth();
+  const { user, hasPermission, selectedCompanyId, isModuleEnabled, getTerm } = useAuth();
   const navigate = useNavigate();
 
   // Business stats visibility check (only checks actual business widgets, not general page access)
@@ -2788,9 +2788,9 @@ const Dashboard = () => {
                   <table className="table">
                     <thead>
                       <tr>
-                        <th>Expo Date & Urgency</th>
-                        <th>Exhibition / Expo</th>
-                        <th>Client / Company</th>
+                        <th>{getTerm('targetDateLabel', 'Target Date')} & Urgency</th>
+                        <th>{getTerm('sourceLabel', 'Source / Project')}</th>
+                        <th>{getTerm('entityLabel', 'Client / Account')}</th>
                         <th>Assigned Staff</th>
                         <th>Deal Value</th>
                       </tr>

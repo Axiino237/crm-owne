@@ -274,7 +274,7 @@ const ModelDetailDrawer = ({ order, onClose }) => {
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 const CompletedModelsPage = () => {
-  const { selectedCompanyId } = useAuth();
+  const { selectedCompanyId, getTerm } = useAuth();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedOrder, setSelectedOrder] = useState(null);
@@ -455,10 +455,10 @@ const CompletedModelsPage = () => {
               <thead>
                 <tr>
                   <th style={{ width: 50 }}>#</th>
-                  <th>Company / Client</th>
-                  <th>Exhibition (Expo)</th>
-                  <th>Stall Size / Sides</th>
-                  <th>Designer</th>
+                  <th>{getTerm('entityLabel', 'Client / Account')}</th>
+                  <th>{getTerm('sourceLabel', 'Project / Source')}</th>
+                  <th>{getTerm('opsSpecsLabel', 'Specifications')}</th>
+                  <th>{getTerm('assigneeLabel', 'Assigned To')}</th>
                   <th>Completed Date</th>
                   <th>Files</th>
                   <th style={{ textAlign: 'right' }}>Action</th>

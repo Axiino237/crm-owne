@@ -25,7 +25,7 @@ router.use(protect);
 // @route  GET /api/leads/assignees
 router.get('/assignees', checkPermission('leads', 'leads-list', 'canView'), async (req, res) => {
   try {
-    const isSuper = req.user.isSuperAdmin || req.user.role?.level === 'super_admin' || req.user.role?.level === 'admin';
+    const isSuper = req.user.isSuperAdmin || req.user.role?.level === 'super_admin';
     const { getDeptHeadScope } = require('../utils/departmentScope');
     const scopeInfo = await getDeptHeadScope(req.user);
     const { isOrgAdmin, isCompanyAdmin, isDeptHead, teamUserIds } = scopeInfo;
@@ -96,8 +96,11 @@ router.get('/assignees', checkPermission('leads', 'leads-list', 'canView'), asyn
 
 // @desc   Get leads scheduled for follow-up today for current user
 // @route  GET /api/leads/followups-today
-router.get('/followups-today', async (req, res) => {
+router.get('/followups-today', checkPermission('leads', 'leads-list', 'canView'), async (req, res) => {
   try {
+    if (!req.user.isSuperAdmin && !req.user.organizationId) {
+      return res.status(403).json({ success: false, message: 'Organization context required' });
+    }
     const TIMEZONE = process.env.TIMEZONE || 'Asia/Kolkata';
     const todayStr = new Intl.DateTimeFormat('en-CA', {
       timeZone: TIMEZONE,
@@ -106,7 +109,7 @@ router.get('/followups-today', async (req, res) => {
       day: '2-digit'
     }).format(new Date());
 
-    const isSuper = req.user.isSuperAdmin || req.user.role?.level === 'super_admin' || req.user.role?.level === 'admin';
+    const isSuper = req.user.isSuperAdmin || req.user.role?.level === 'super_admin';
     let hasLeadsAll = isSuper;
     if (!hasLeadsAll && req.user.roleId) {
       const permAll = await Permission.findOne({
@@ -313,10 +316,12 @@ router.get('/', checkPermission('leads', 'leads-list', 'canView'), async (req, r
     }
 
     if (!isSuper) {
-      if (hasLeadsAll && req.user.organizationId) {
-        // User with leads-all can view all leads across their organization without assignee restriction
+      if (!req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Organization context required' });
+      }
+      if (hasLeadsAll) {
         baseWhere.organizationId = req.user.organizationId;
-      } else if (isOrgAdmin && req.user.organizationId) {
+      } else if (isOrgAdmin) {
         baseWhere.organizationId = req.user.organizationId;
       } else if (isCompanyAdmin && req.user.companyId) {
         // Company admin sees leads assigned to company users or unassigned in company scope
@@ -340,7 +345,9 @@ router.get('/', checkPermission('leads', 'leads-list', 'canView'), async (req, r
     // Specific Assignee filter (within permissible scope)
     if (assignedTo !== undefined && assignedTo !== '') {
       if (assignedTo === 'unassigned') {
-        baseWhere.assignedTo = null;
+        if (isSuper || isOrgAdmin || hasLeadsAll || isCompanyAdmin) {
+          baseWhere.assignedTo = null;
+        }
       } else if (isSuper || isOrgAdmin || hasLeadsAll) {
         baseWhere.assignedTo = assignedTo;
       } else if (isDeptHead && teamUserIds.includes(assignedTo)) {
@@ -479,7 +486,7 @@ router.get('/:id', checkPermission('leads', 'leads-list', 'canView'), async (req
     let isAuthorized = false;
     if (isSuper) {
       isAuthorized = true;
-    } else if (lead.organizationId === req.user.organizationId) {
+    } else if (req.user.organizationId && lead.organizationId === req.user.organizationId) {
       if (isOrgAdmin || hasLeadsAll) {
         isAuthorized = true;
       } else if (lead.assignedTo === req.user.id) {
@@ -539,6 +546,14 @@ router.post('/', checkPermission('leads', 'leads-list', 'canCreate'), async (req
     }
     const effectiveCompany = (companyName || name || '').trim();
     if (!effectiveCompany) return res.status(400).json({ success: false, message: 'Company Name is required' });
+
+    if (req.user.organizationId && !req.user.isSuperAdmin) {
+      const { checkPlanQuota } = require('../utils/subscriptionGuard');
+      const quota = await checkPlanQuota(req.user.organizationId, 'leads', 1);
+      if (!quota.allowed) {
+        return res.status(quota.statusCode || 403).json({ success: false, message: quota.message });
+      }
+    }
 
     let customCreatedAt = undefined;
     if (createdAt) {
@@ -638,7 +653,7 @@ router.post('/', checkPermission('leads', 'leads-list', 'canCreate'), async (req
 
     if (leadStatus === 'requirement_received') {
       const comp = lead.companyId ? await Company.findByPk(lead.companyId, { attributes: ['id', 'enabledModules'] }) : null;
-      const designEnabled = !Array.isArray(comp?.enabledModules) || comp.enabledModules.includes('design');
+      const designEnabled = !comp?.enabledModules ? true : (Array.isArray(comp.enabledModules) ? comp.enabledModules.includes('design') : comp.enabledModules.design !== false);
       if (designEnabled) {
         const { DesignOrder } = require('../models');
         await DesignOrder.create({
@@ -707,7 +722,7 @@ router.put('/:id', async (req, res, next) => {
     const lead = await Lead.findByPk(req.params.id);
     if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
 
-    if (!req.user.isSuperAdmin && lead.organizationId && req.user.organizationId && lead.organizationId !== req.user.organizationId) {
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || lead.organizationId !== req.user.organizationId)) {
       return res.status(403).json({ success: false, message: 'Access denied: You cannot edit leads from another organization' });
     }
 
@@ -730,7 +745,15 @@ router.put('/:id', async (req, res, next) => {
       companyId, customFields
     } = req.body;
     const updates = {};
-    if (companyId !== undefined) updates.companyId = companyId || null;
+    if (companyId !== undefined) {
+      if (companyId && !req.user.isSuperAdmin) {
+        const targetComp = await Company.findByPk(companyId, { attributes: ['id', 'organizationId'] });
+        if (!targetComp || targetComp.organizationId !== req.user.organizationId) {
+          return res.status(403).json({ success: false, message: 'Target company belongs to another organization' });
+        }
+      }
+      updates.companyId = companyId || null;
+    }
     if (customFields !== undefined) {
       updates.customFields = typeof customFields === 'object' && customFields !== null
         ? { ...(lead.customFields || {}), ...customFields }
@@ -787,7 +810,7 @@ router.put('/:id', async (req, res, next) => {
     }
 
     // Enforce field-level edit permissions for financial fields and upload date
-    const isSuper = req.user.isSuperAdmin || req.user.role?.level === 'super_admin' || req.user.role?.level === 'admin' || req.user.role?.level === 'org_admin' || req.user.role?.level === 'company_admin' || req.user.role?.name?.toLowerCase().includes('admin');
+    const isSuper = req.user.isSuperAdmin || ['super_admin', 'org_admin', 'company_admin'].includes(req.user.role?.level);
     if (!isSuper) {
       if (updates.createdAt !== undefined) {
         const canEditUpload = await Permission.findOne({
@@ -862,7 +885,7 @@ router.put('/:id', async (req, res, next) => {
 
     if (updates.status === 'requirement_received' || (lead.status === 'requirement_received' && updates.designStatus !== 'completed')) {
       const comp = lead.companyId ? await Company.findByPk(lead.companyId, { attributes: ['id', 'enabledModules'] }) : null;
-      const designEnabled = !Array.isArray(comp?.enabledModules) || comp.enabledModules.includes('design');
+      const designEnabled = !comp?.enabledModules ? true : (Array.isArray(comp.enabledModules) ? comp.enabledModules.includes('design') : comp.enabledModules.design !== false);
       if (designEnabled) {
         const { DesignOrder } = require('../models');
         const existingOrder = await DesignOrder.findOne({ where: { leadId: lead.id } });
@@ -927,8 +950,11 @@ router.delete('/bulk-delete', checkPermission('leads', 'leads-list', 'canDelete'
     }
 
     const where = { id: { [Op.in]: ids } };
-    // Scope to org for non-super-admins
-    if (!req.user.isSuperAdmin && req.user.organizationId) {
+    // Scope to org for non-super-admins (fail-closed)
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Organization context required' });
+      }
       where.organizationId = req.user.organizationId;
     }
 
@@ -961,7 +987,7 @@ router.delete('/:id', checkPermission('leads', 'leads-list', 'canDelete'), async
     const lead = await Lead.findByPk(req.params.id);
     if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
 
-    if (!req.user.isSuperAdmin && lead.organizationId && req.user.organizationId && lead.organizationId !== req.user.organizationId) {
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || lead.organizationId !== req.user.organizationId)) {
       return res.status(403).json({ success: false, message: 'Access denied: You cannot delete leads from another organization' });
     }
 
@@ -1014,11 +1040,22 @@ router.post('/bulk-upload', checkPermission('leads', 'leads-list', 'canCreate'),
       return res.status(400).json({ success: false, message: 'Uploaded file is empty or has no data rows' });
     }
 
+    const orgId = req.user.organizationId || null;
+    if (orgId && !req.user.isSuperAdmin) {
+      const { checkPlanQuota } = require('../utils/subscriptionGuard');
+      const quota = await checkPlanQuota(orgId, 'leads', rows.length);
+      if (!quota.allowed) {
+        return res.status(quota.statusCode || 403).json({ success: false, message: quota.message });
+      }
+    }
+
     const { User } = require('../models');
-    const allUsers = await User.findAll({ attributes: ['id', 'name', 'email'] });
+    const allUsers = await User.findAll({
+      where: orgId ? { organizationId: orgId, isActive: true } : { isActive: true },
+      attributes: ['id', 'name', 'email']
+    });
 
     const results = { created: 0, skipped: 0, errors: [] };
-    const orgId = req.user.organizationId || null;
 
     const parseCSVDate = (val) => {
       if (!val) return null;

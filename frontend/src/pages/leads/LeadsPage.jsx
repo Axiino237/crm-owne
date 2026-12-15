@@ -1793,7 +1793,7 @@ const BulkUploadModal = ({ onClose, onDone }) => {
 // ── Main Page ────────────────────────────────────────────────────────────────
 const LeadsPage = () => {
   const navigate = useNavigate();
-  const { hasPermission, user, selectedCompanyId, canSwitchCompany } = useAuth();
+  const { hasPermission, user, selectedCompanyId, canSwitchCompany, getTerm } = useAuth();
   const [searchParams] = useSearchParams();
   const [leads, setLeads] = useState([]);
   const [users, setUsers] = useState([]);
@@ -2770,10 +2770,10 @@ const LeadsPage = () => {
                       </button>
                     </th>
                   )}
-                  <th>Company Name</th>
+                  <th>{getTerm('entityLabel', 'Client / Account')}</th>
                   <th>Contact Person</th>
                   <th>Contact</th>
-                  <th>Expo</th>
+                  <th>{getTerm('sourceLabel', 'Source / Campaign')}</th>
                   <th>Follow Up</th>
                   <th>Status</th>
                   <th>Quote Value</th>

@@ -6,7 +6,11 @@ const INDUSTRY_PRESETS = {
       opsLabel: 'Operations',
       targetDateLabel: 'Target Date',
       dealLabel: 'Closed Deals',
-      expenseLabel: 'Project Expenses'
+      expenseLabel: 'Project Expenses',
+      entityLabel: 'Client / Account',
+      opsSpecsLabel: 'Specifications',
+      assigneeLabel: 'Assigned To',
+      opsOwnerLabel: 'Sales Owner'
     },
     enabledModules: {
       dashboard: true, leads: true, quotations: true, performance: true,
@@ -30,7 +34,11 @@ const INDUSTRY_PRESETS = {
       opsLabel: 'Site Visits & Docs',
       targetDateLabel: 'Visit / Possession Date',
       dealLabel: 'Booked Units',
-      expenseLabel: 'Broker Commission'
+      expenseLabel: 'Broker Commission',
+      entityLabel: 'Buyer / Investor',
+      opsSpecsLabel: 'Property Specs',
+      assigneeLabel: 'Coordinator',
+      opsOwnerLabel: 'Agent'
     },
     enabledModules: {
       dashboard: true, leads: true, quotations: true, performance: true,
@@ -58,7 +66,11 @@ const INDUSTRY_PRESETS = {
       opsLabel: 'Verification & Matches',
       targetDateLabel: 'Follow-up Date',
       dealLabel: 'Paid Memberships',
-      expenseLabel: 'Partner Payout'
+      expenseLabel: 'Partner Payout',
+      entityLabel: 'Profile / Member',
+      opsSpecsLabel: 'Preferences',
+      assigneeLabel: 'Matchmaker',
+      opsOwnerLabel: 'Relationship Mgr'
     },
     enabledModules: {
       dashboard: true, leads: true, quotations: true, performance: true,
@@ -86,7 +98,11 @@ const INDUSTRY_PRESETS = {
       opsLabel: 'Project Delivery',
       targetDateLabel: 'Go-Live Date',
       dealLabel: 'Active Contracts',
-      expenseLabel: 'Vendor / Cloud Cost'
+      expenseLabel: 'Vendor / Cloud Cost',
+      entityLabel: 'Client / Org',
+      opsSpecsLabel: 'Tech Scope',
+      assigneeLabel: 'Engineer / Lead',
+      opsOwnerLabel: 'Account Exec'
     },
     enabledModules: {
       dashboard: true, leads: true, quotations: true, performance: true,
@@ -113,7 +129,11 @@ const INDUSTRY_PRESETS = {
       opsLabel: 'Design Orders',
       targetDateLabel: 'Production Date',
       dealLabel: 'Closed Sales',
-      expenseLabel: 'Project Expenses'
+      expenseLabel: 'Project Expenses',
+      entityLabel: 'Company / Client',
+      opsSpecsLabel: 'Stall / Project Info',
+      assigneeLabel: 'Designer',
+      opsOwnerLabel: 'Caller'
     },
     enabledModules: {
       dashboard: true, leads: true, quotations: true, performance: true,

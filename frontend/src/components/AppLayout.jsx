@@ -40,8 +40,8 @@ const Sidebar = ({ mobileOpen, onClose }) => {
         { to: '/organizations', icon: <RiBuildingLine />, label: 'Organizations', show: user?.isSuperAdmin && hasPermission('organizations', 'organizations-list', 'canView') },
         { to: '/companies', icon: <RiBuilding2Line />, label: 'Companies', show: hasPermission('companies', 'companies-list', 'canView') },
         { to: '/departments', icon: <RiGroupLine />, label: 'Departments', show: hasPermission('departments', 'departments-list', 'canView') },
-        { to: '/hierarchy', icon: <RiNodeTree />, label: 'Hierarchy Studio', show: hasPermission('departments', 'departments-list', 'canView') },
-        { to: '/team-monitor', icon: <RiTeamLine />, label: 'Team Monitor', show: hasPermission('departments', 'departments-list', 'canView') },
+        { to: '/hierarchy', icon: <RiNodeTree />, label: 'Hierarchy Studio', show: hasPermission('departments', 'hierarchy-studio', 'canView') },
+        { to: '/team-monitor', icon: <RiTeamLine />, label: 'Team Monitor', show: hasPermission('departments', 'team-monitor', 'canView') },
         { to: '/org-overview', icon: <RiOrganizationChart />, label: 'Org Overview', show: hasPermission('dashboard', 'org-overview', 'canView') }
       ]
     },
@@ -71,7 +71,7 @@ const Sidebar = ({ mobileOpen, onClose }) => {
         { to: '/attendance', icon: <RiCalendarLine />, label: 'Attendance Portal', show: hasPermission('attendance', ['attendance-list', 'attendance-team', 'attendance-all-departments'], 'canView') && isModuleEnabled('attendance') },
         { to: '/leaves', icon: <RiFileList2Line />, label: 'Leave Portal', show: hasPermission('attendance', ['attendance-list', 'attendance-team', 'attendance-all-departments'], 'canView') && isModuleEnabled('attendance') },
         { to: '/payslips', icon: <RiFileList2Line />, label: 'Payslips', show: hasPermission('attendance', ['attendance-payslip', 'attendance-payslip-team', 'attendance-payslip-all'], 'canView') && isModuleEnabled('attendance') },
-        { to: '/staff-summary', icon: <RiUserStarLine />, label: 'Staff & Salary Summary', show: hasPermission('uam', ['staff-summary', 'staff-summary-dept', 'staff-summary-all', 'users-list'], 'canView') && isModuleEnabled('uam') }
+        { to: '/staff-summary', icon: <RiUserStarLine />, label: 'Staff & Salary Summary', show: hasPermission('uam', ['staff-summary', 'staff-summary-dept', 'staff-summary-all'], 'canView') && isModuleEnabled('uam') }
       ]
     },
     {

@@ -27,6 +27,11 @@ const Holiday = sequelize.define('Holiday', {
     type: DataTypes.UUID,
     allowNull: true,
     references: { model: 'crm_organizations', key: 'id' }
+  },
+  companyId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: { model: 'crm_companies', key: 'id' }
   }
 }, {
   tableName: 'crm_holidays',

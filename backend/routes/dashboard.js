@@ -48,6 +48,9 @@ async function seedDummyDataIfEmpty() {
 router.get('/stats', async (req, res) => {
   try {
     const isSuper = req.user.isSuperAdmin || req.user.role?.level === 'super_admin';
+    if (!isSuper && !req.user.organizationId) {
+      return res.status(403).json({ success: false, message: 'Organization context required' });
+    }
     const isOrgAdmin = req.user.role?.level === 'org_admin';
     let hasDashboardAll = isSuper || isOrgAdmin;
     let hasDashboardOwn = isSuper || isOrgAdmin;
@@ -65,7 +68,7 @@ router.get('/stats', async (req, res) => {
         }
       });
       hasDashboardAll = isOrgAdmin || perms.some(p => p.screen === 'dashboard-all' && p.canView);
-      hasDashboardOwn = isOrgAdmin || perms.some(p => p.screen === 'dashboard-home' && p.canView) || true;
+      hasDashboardOwn = isOrgAdmin || perms.some(p => p.screen === 'dashboard-home' && p.canView);
       canUseDateFilter = isOrgAdmin || perms.some(p => p.screen === 'dashboard-date-filter' && p.canView);
       canUseUserFilter = isOrgAdmin || perms.some(p => p.screen === 'dashboard-user-filter' && p.canView);
       canSeeTopPerformers = true; // Top 3 Sales Performers is visible to all staff
@@ -189,7 +192,10 @@ router.get('/stats', async (req, res) => {
 
       // Find all leads associated with designs assigned to this user (for design changes)
       const userDesignOrders = await DesignOrder.findAll({
-        where: { assignedDesignerId: requestedUserId },
+        where: {
+          assignedDesignerId: requestedUserId,
+          ...(!isSuper && req.user.organizationId ? { organizationId: req.user.organizationId } : {})
+        },
         attributes: ['leadId'],
         raw: true
       });
@@ -220,7 +226,10 @@ router.get('/stats', async (req, res) => {
 
       // Find all leads associated with designs assigned to this user (for design changes)
       const myDesignOrders = await DesignOrder.findAll({
-        where: { assignedDesignerId: req.user.id },
+        where: {
+          assignedDesignerId: req.user.id,
+          ...(!isSuper && req.user.organizationId ? { organizationId: req.user.organizationId } : {})
+        },
         attributes: ['leadId'],
         raw: true
       });
@@ -957,13 +966,18 @@ router.get('/stats', async (req, res) => {
       // Determine target user:
       // Priority: individualUserId -> (if filtered by user in dashboard) requestedUserId -> req.user.id
       const { individualUserId } = req.query;
-      const targetUserId = individualUserId || ((isFilteredByUser && requestedUserId !== 'all') ? requestedUserId : req.user.id);
+      const canTargetIndividual = individualUserId && (canUseUserFilter || individualUserId === req.user.id);
+      const targetUserId = canTargetIndividual ? individualUserId : ((isFilteredByUser && requestedUserId !== 'all') ? requestedUserId : req.user.id);
       
       const foundTarget = staffList.find(s => s.userId === targetUserId);
       if (foundTarget) {
         attendance.individual = foundTarget;
       } else {
-        const u = await User.findByPk(targetUserId, { 
+        const u = await User.findOne({
+          where: {
+            id: targetUserId,
+            ...(!isSuper && req.user.organizationId ? { organizationId: req.user.organizationId } : {})
+          },
           attributes: ['id', 'name', 'email', 'avatar', 'attendanceRequired'],
           include: [{ model: Role, as: 'role', attributes: ['id', 'name'] }]
         });

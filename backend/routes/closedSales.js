@@ -71,11 +71,13 @@ router.get('/', async (req, res) => {
     }
 
     // ── Apply Scoping based on Permission ──
-    if (hasAllAccess) {
-      if (!isSuper && req.user.organizationId) {
-        where.organizationId = req.user.organizationId;
+    if (!isSuper) {
+      if (!req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Organization context required' });
       }
-    } else {
+      where.organizationId = req.user.organizationId;
+    }
+    if (!hasAllAccess) {
       where.assignedTo = req.user.id;
     }
 

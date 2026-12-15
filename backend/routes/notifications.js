@@ -23,12 +23,10 @@ router.get('/vapid-key', (req, res) => {
  */
 router.post('/subscribe', async (req, res) => {
   try {
-    // Optional / graceful auth check
+    // Authorization: Bearer header only (never accept query tokens)
     let token;
     if (req.headers.authorization?.startsWith('Bearer')) {
       token = req.headers.authorization.split(' ')[1];
-    } else if (req.query.token) {
-      token = req.query.token;
     }
 
     if (!token) {
@@ -40,6 +38,7 @@ router.post('/subscribe', async (req, res) => {
     }
 
     const jwt = require('jsonwebtoken');
+    const { User } = require('../models');
     let decoded;
     try {
       decoded = jwt.verify(token, process.env.JWT_SECRET);
@@ -49,6 +48,10 @@ router.post('/subscribe', async (req, res) => {
         unauthenticated: true,
         message: 'Token expired or invalid'
       });
+    }
+    const activeUser = await User.findByPk(decoded.id, { attributes: ['id', 'isActive'] });
+    if (!activeUser || !activeUser.isActive) {
+      return res.status(401).json({ success: false, message: 'Inactive or invalid user' });
     }
 
     const { endpoint, keys, userAgent, deviceType } = req.body;

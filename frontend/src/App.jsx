@@ -98,13 +98,11 @@ const App = () => {
         <ErrorBoundary>
           <Routes>
           {/* Public Routes */}
+          <Route path="/" element={<LandingPage />} />
           <Route path="/welcome" element={<LandingPage />} />
           <Route path="/sign/:token" element={<PublicESignPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/unauthorized" element={<Unauthorized />} />
-
-          {/* Root redirect */}
-          <Route path="/" element={<HomeRedirect />} />
 
           {/* Protected Routes */}
           <Route path="/dashboard" element={
@@ -170,14 +168,14 @@ const App = () => {
 
           {/* Hierarchy Studio */}
           <Route path="/hierarchy" element={
-            <ProtectedRoute module="departments" screen="departments-list" action="canView">
+            <ProtectedRoute module="departments" screen="hierarchy-studio" action="canView">
               <HierarchyPage />
             </ProtectedRoute>
           } />
 
           {/* Team Monitor */}
           <Route path="/team-monitor" element={
-            <ProtectedRoute module="departments" screen="departments-list" action="canView">
+            <ProtectedRoute module="departments" screen="team-monitor" action="canView">
               <TeamMonitorPage />
             </ProtectedRoute>
           } />
@@ -269,7 +267,7 @@ const App = () => {
 
           {/* Staff & Payroll Summary */}
           <Route path="/staff-summary" element={
-            <ProtectedRoute module="uam" screen={['staff-summary', 'staff-summary-dept', 'staff-summary-all', 'users-list']} action="canView">
+            <ProtectedRoute module="uam" screen={['staff-summary', 'staff-summary-dept', 'staff-summary-all']} action="canView">
               <StaffSummaryPage />
             </ProtectedRoute>
           } />

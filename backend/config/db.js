@@ -117,8 +117,45 @@ const connectDB = async () => {
       await sequelize.query('ALTER TABLE crm_leads ADD COLUMN IF NOT EXISTS "expoDate" DATE');
       await sequelize.query('ALTER TABLE crm_leads ADD COLUMN IF NOT EXISTS "productionDate" DATE');
       await sequelize.query('ALTER TABLE crm_leads ADD COLUMN IF NOT EXISTS "expoId" UUID');
+      await sequelize.query('ALTER TABLE crm_users ADD COLUMN IF NOT EXISTS "joiningDate" DATE');
+      await sequelize.query('ALTER TABLE crm_companies ADD COLUMN IF NOT EXISTS "industryType" VARCHAR(40) DEFAULT \'general\'');
+      await sequelize.query('ALTER TABLE crm_companies ADD COLUMN IF NOT EXISTS "terminology" JSONB DEFAULT NULL');
     } catch (err) {
-      // Silently ignore if types do not exist yet (will be created by sync)
+      if (!String(err.message || '').includes('does not exist')) {
+        console.warn('⚠️ Startup schema migration warning:', err.message);
+      }
+    }
+
+    // Independent idempotent DDL migrations (each isolated so one failure never skips the rest)
+    const independentDDL = [
+      'ALTER TABLE crm_companies ADD COLUMN IF NOT EXISTS "industryType" VARCHAR(40) DEFAULT \'general\'',
+      'ALTER TABLE crm_companies ADD COLUMN IF NOT EXISTS "terminology" JSONB DEFAULT NULL',
+      'ALTER TABLE crm_companies ADD COLUMN IF NOT EXISTS "hrPolicy" JSONB DEFAULT NULL',
+      'ALTER TABLE crm_organizations ADD COLUMN IF NOT EXISTS "hrPolicy" JSONB DEFAULT NULL',
+      'ALTER TABLE crm_holidays ADD COLUMN IF NOT EXISTS "companyId" UUID DEFAULT NULL',
+      'ALTER TABLE crm_design_orders ADD COLUMN IF NOT EXISTS "companyId" UUID DEFAULT NULL',
+      'UPDATE crm_design_orders d SET "companyId" = l."companyId" FROM crm_leads l WHERE d."leadId" = l.id AND d."companyId" IS NULL AND l."companyId" IS NOT NULL',
+      'ALTER TABLE crm_roles DROP CONSTRAINT IF EXISTS crm_roles_code_key',
+      'DROP INDEX IF EXISTS crm_roles_code_key',
+      'CREATE UNIQUE INDEX IF NOT EXISTS crm_roles_code_org_unique ON crm_roles (code, "organizationId") WHERE "organizationId" IS NOT NULL',
+      'CREATE UNIQUE INDEX IF NOT EXISTS crm_roles_code_global_unique ON crm_roles (code) WHERE "organizationId" IS NULL'
+    ];
+    for (const sql of independentDDL) {
+      try {
+        await sequelize.query(sql);
+      } catch (e) {
+        console.warn('⚠️ DDL migration warning:', e.message);
+      }
+    }
+    try {
+      await sequelize.query("ALTER TYPE enum_crm_permissions_module ADD VALUE IF NOT EXISTS 'saas'");
+      for (const scr of ['leaderboard-view', 'profile-joining-date', 'attendance-payslip', 'attendance-payslip-team', 'attendance-payslip-all', 'saas-billing', 'saas-tenants', 'hierarchy-studio', 'team-monitor']) {
+        await sequelize.query(`ALTER TYPE enum_crm_permissions_screen ADD VALUE IF NOT EXISTS '${scr}'`);
+      }
+    } catch (err) {
+      if (!String(err.message || '').includes('does not exist')) {
+        console.warn('⚠️ Startup schema migration warning:', err.message);
+      }
     }
 
     await sequelize.sync();

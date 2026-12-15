@@ -265,10 +265,19 @@ const PayslipPage = () => {
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>Pay Basis</div>
                 <div style={{ fontSize: '0.84rem', marginTop: 4 }}>
                   <RiCalendarLine style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                  {activeSlip.payroll.daysInMonth} days/month • {formatCurrency(activeSlip.payroll.perDaySalary)}/day
+                  {activeSlip.payroll.eligibleDays !== undefined && activeSlip.payroll.eligibleDays < activeSlip.payroll.daysInMonth
+                    ? `${activeSlip.payroll.eligibleDays} / ${activeSlip.payroll.daysInMonth} eligible days`
+                    : `${activeSlip.payroll.daysInMonth} days/month`} • {formatCurrency(activeSlip.payroll.perDaySalary)}/day
                 </div>
-                {!activeSlip.payroll.attendanceRequired && (
-                  <div style={{ fontSize: '0.72rem', color: 'var(--success)', marginTop: 2 }}>Attendance Exempt (0 deductions)</div>
+                {activeSlip.payroll.joiningDate && (
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                    Joined: {activeSlip.payroll.joiningDate}
+                  </div>
+                )}
+                {(!activeSlip.payroll.attendanceRequired || activeSlip.payroll.deductionsEnabled === false) && (
+                  <div style={{ fontSize: '0.72rem', color: 'var(--success)', marginTop: 2 }}>
+                    {activeSlip.payroll.deductionsEnabled === false ? 'Company Deductions Disabled (0 deductions)' : 'Attendance Exempt (0 deductions)'}
+                  </div>
                 )}
               </div>
             </div>
@@ -287,9 +296,15 @@ const PayslipPage = () => {
                   <span>Basic / Base Salary</span>
                   <strong>{formatCurrency(activeSlip.payroll.baseSalary)}</strong>
                 </div>
+                {activeSlip.payroll.eligibleDays !== undefined && activeSlip.payroll.eligibleDays < activeSlip.payroll.daysInMonth && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px dashed var(--border)', fontSize: '0.86rem', color: '#f59e0b' }}>
+                    <span>Joining-Date Pro-Rata ({activeSlip.payroll.eligibleDays}/{activeSlip.payroll.daysInMonth} days)</span>
+                    <strong>{formatCurrency(activeSlip.payroll.proratedBaseSalary ?? activeSlip.payroll.baseSalary)}</strong>
+                  </div>
+                )}
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0 0', fontWeight: 800 }}>
                   <span>Gross Earnings</span>
-                  <span style={{ color: 'var(--success)' }}>{formatCurrency(activeSlip.payroll.baseSalary)}</span>
+                  <span style={{ color: 'var(--success)' }}>{formatCurrency(activeSlip.payroll.proratedBaseSalary ?? activeSlip.payroll.baseSalary)}</span>
                 </div>
               </div>
 

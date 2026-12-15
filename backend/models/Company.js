@@ -50,6 +50,10 @@ const Company = sequelize.define('Company', {
     type: DataTypes.JSONB,
     defaultValue: null
   },
+  hrPolicy: {
+    type: DataTypes.JSONB,
+    defaultValue: null
+  },
   chatServerId: {
     type: DataTypes.UUID,
     allowNull: true

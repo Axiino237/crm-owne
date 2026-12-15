@@ -3,16 +3,29 @@ const router = express.Router();
 const crypto = require('crypto');
 const { DocumentSignature, Lead, Company, Organization } = require('../models');
 const { protect } = require('../middleware/auth');
+const { checkPermission } = require('../middleware/permission');
 
 // @desc   Create an E-Sign request link for a lead/quotation (Authenticated)
 // @route  POST /api/esign/create
-router.post('/create', protect, async (req, res) => {
+router.post('/create', protect, checkPermission('leads', ['leads-list', 'lead-edit'], 'canCreate'), async (req, res) => {
   try {
     const { leadId, documentTitle, amount } = req.body;
     if (!leadId) return res.status(400).json({ success: false, message: 'leadId is required' });
 
     const lead = await Lead.findByPk(leadId);
     if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
+
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId || lead.organizationId !== req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Access denied: Cross-organization lead access forbidden' });
+      }
+      const allowedCompanies = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+        ? req.user.companyIds
+        : (req.user.companyId ? [req.user.companyId] : []);
+      if (lead.companyId && allowedCompanies.length > 0 && !allowedCompanies.includes(lead.companyId)) {
+        return res.status(403).json({ success: false, message: 'Access denied: Lead belongs to another company' });
+      }
+    }
 
     const token = crypto.randomBytes(20).toString('hex');
     const doc = await DocumentSignature.create({
@@ -39,8 +52,21 @@ router.post('/create', protect, async (req, res) => {
 
 // @desc   Get E-Sign requests for a lead
 // @route  GET /api/esign/lead/:leadId
-router.get('/lead/:leadId', protect, async (req, res) => {
+router.get('/lead/:leadId', protect, checkPermission('leads', 'leads-list', 'canView'), async (req, res) => {
   try {
+    const lead = await Lead.findByPk(req.params.leadId);
+    if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId || lead.organizationId !== req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Access denied: Cross-organization lead access forbidden' });
+      }
+      const allowedCompanies = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+        ? req.user.companyIds
+        : (req.user.companyId ? [req.user.companyId] : []);
+      if (lead.companyId && allowedCompanies.length > 0 && !allowedCompanies.includes(lead.companyId)) {
+        return res.status(403).json({ success: false, message: 'Access denied: Lead belongs to another company' });
+      }
+    }
     const list = await DocumentSignature.findAll({
       where: { leadId: req.params.leadId },
       order: [['createdAt', 'DESC']]
@@ -82,6 +108,9 @@ router.post('/public/:token/sign', async (req, res) => {
     }
     if (!signerName || !signatureData) {
       return res.status(400).json({ success: false, message: 'Signer name and signature are required' });
+    }
+    if (typeof signatureData !== 'string' || !/^data:image\/(png|jpeg|jpg|webp);base64,/.test(signatureData) || signatureData.length > 500000) {
+      return res.status(400).json({ success: false, message: 'Invalid signature image or exceeds 500KB limit' });
     }
 
     await doc.update({

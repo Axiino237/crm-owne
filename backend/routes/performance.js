@@ -66,11 +66,9 @@ router.get('/', checkPermission('performance', 'performance-view', 'canView'), a
     // Target department: default to user's own department!
     let targetDeptId = req.query.departmentId || null;
     if (targetDeptId) {
-      if (!canSwitchAllDepts) {
-        const isAllowed = availableDepts.some(d => String(d.id) === String(targetDeptId));
-        if (!isAllowed) {
-          targetDeptId = req.user.departmentId || (availableDepts[0]?.id || null);
-        }
+      const isAllowed = availableDepts.some(d => String(d.id) === String(targetDeptId));
+      if (!isAllowed) {
+        targetDeptId = req.user.departmentId || (availableDepts[0]?.id || null);
       }
     } else {
       // Default to user's own department
@@ -208,7 +206,8 @@ router.get('/', checkPermission('performance', 'performance-view', 'canView'), a
         // Design team statistics
         const designCreatedQuery = {
           assignedDesignerId: user.id,
-          createdAt: { [Op.between]: [new Date(startDateStr), new Date(endDateStr)] }
+          createdAt: { [Op.between]: [new Date(startDateStr), new Date(endDateStr)] },
+          ...(!isSuper && req.user.organizationId ? { organizationId: req.user.organizationId } : {})
         };
 
         [totalAssigned, convertedCount, inProgressCount, newCount] = await Promise.all([
@@ -220,9 +219,8 @@ router.get('/', checkPermission('performance', 'performance-view', 'canView'), a
 
         const completedDesigns = await DesignOrder.findAll({
           where: {
-            assignedDesignerId: user.id,
-            status: 'completed',
-            createdAt: { [Op.between]: [new Date(startDateStr), new Date(endDateStr)] }
+            ...designCreatedQuery,
+            status: 'completed'
           },
           attributes: ['approxBudget'],
           raw: true
@@ -298,7 +296,8 @@ router.get('/', checkPermission('performance', 'performance-view', 'canView'), a
       const designActs = await DesignOrder.findAll({
         where: {
           assignedDesignerId: { [Op.in]: deptUsers.map(u => u.id) },
-          createdAt: { [Op.between]: [new Date(startDateStr), new Date(endDateStr)] }
+          createdAt: { [Op.between]: [new Date(startDateStr), new Date(endDateStr)] },
+          ...(!isSuper && req.user.organizationId ? { organizationId: req.user.organizationId } : {})
         },
         attributes: ['id', 'companyName', 'status', 'createdAt', 'approxBudget'],
         include: [{ model: User, as: 'designer', attributes: ['id', 'name'] }],
@@ -319,7 +318,8 @@ router.get('/', checkPermission('performance', 'performance-view', 'canView'), a
         where: { 
           assignedTo: { [Op.in]: deptUsers.map(u => u.id) }, 
           lastContactedDate: dateWhere,
-          status: { [Op.ne]: 'new' }
+          status: { [Op.ne]: 'new' },
+          ...(!isSuper && req.user.organizationId ? { organizationId: req.user.organizationId } : {})
         },
         attributes: ['id', 'name', 'companyName', 'status', 'lastContactedDate', 'nextFollowUp', 'notes'],
         include: [{ model: User, as: 'assignee', attributes: ['id', 'name'] }],

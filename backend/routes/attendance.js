@@ -1,11 +1,39 @@
 const express = require('express');
 const router = express.Router();
 const { Attendance, User, Department, Role, LeaveRequest, AttendanceRegularization, Holiday, Organization, Permission } = require('../models');
-const { protect } = require('../middleware/auth');
+const { protect, adminOnly } = require('../middleware/auth');
 const { checkPermission } = require('../middleware/permission');
 const { Op } = require('sequelize');
 const { getDeptHeadScope } = require('../utils/departmentScope');
 const { calculateMonthlyPayroll } = require('../utils/payrollCalculator');
+const {
+  fetchEffectiveHrPolicy,
+  resolveHrPolicy,
+  getISTDayOfWeek,
+  toTimeWithSeconds
+} = require('../utils/hrPolicyResolver');
+
+const getAllowedCompanyIds = (user) => {
+  if (Array.isArray(user?.companyIds) && user.companyIds.length > 0) return user.companyIds;
+  return user?.companyId ? [user.companyId] : [];
+};
+
+const applyCompanyScopeToUserWhere = (userWhere, reqUser) => {
+  const level = reqUser?.role?.level;
+  if (reqUser?.isSuperAdmin || level === 'super_admin' || level === 'org_admin') return true;
+  const allowed = getAllowedCompanyIds(reqUser);
+  if (allowed.length === 0) return false;
+  userWhere[Op.and] = [
+    ...(userWhere[Op.and] || []),
+    {
+      [Op.or]: [
+        { companyId: { [Op.in]: allowed } },
+        ...allowed.map(cid => ({ companyIds: { [Op.contains]: [cid] } }))
+      ]
+    }
+  ];
+  return true;
+};
 
 router.use(protect);
 
@@ -76,11 +104,12 @@ router.post('/check-in', async (req, res) => {
       });
     }
 
-    // Determine status (Shift cutoff: 09:30 AM IST) - On Sunday, check-in is recorded as present (Sunday Duty)
     const now = new Date();
-    const dayOfWeek = new Date(now.toLocaleString('en-US', { timeZone: TIMEZONE })).getDay();
-    const isSunday = dayOfWeek === 0;
-    const isLate = isSunday ? false : isLateCheckIn(now, '09:30:59');
+    const hrPolicy = await fetchEffectiveHrPolicy(req.user);
+    const dayOfWeek = getISTDayOfWeek(todayStr);
+    const isWeekOff = hrPolicy.weekOffDays.includes(dayOfWeek);
+    const lateCutoff = toTimeWithSeconds(hrPolicy.lateStartTime, '09:30');
+    const isLate = isWeekOff ? false : isLateCheckIn(now, lateCutoff);
     const status = isLate ? 'late' : 'present';
 
     const attendance = await Attendance.create({
@@ -88,13 +117,13 @@ router.post('/check-in', async (req, res) => {
       date: todayStr,
       checkIn: now,
       status,
-      notes: isSunday ? 'Sunday Duty' : null,
+      notes: isWeekOff ? 'Week-Off Duty' : null,
       organizationId: req.user.organizationId
     });
 
-    const statusMsg = isSunday
-      ? 'Checked in successfully for Sunday Duty'
-      : (isLate ? 'Checked in successfully (Marked as Late - after 09:30 AM)' : 'Checked in successfully as present');
+    const statusMsg = isWeekOff
+      ? 'Checked in successfully for Week-Off Duty'
+      : (isLate ? `Checked in successfully (Marked as Late - after ${hrPolicy.lateStartTime})` : 'Checked in successfully as present');
     res.status(201).json({ success: true, message: statusMsg, attendance, todayLog: attendance });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error during check-in', error: error.message });
@@ -189,10 +218,11 @@ router.post('/extend-session', async (req, res) => {
 
 // @desc   Get authoritative server time & today's IST status
 // @route  GET /api/attendance/server-time
-router.get('/server-time', (req, res) => {
+router.get('/server-time', async (req, res) => {
   const now = new Date();
   const todayStr = getLocalDateString(now);
-  const isLate = isLateCheckIn(now, '09:30:59');
+  const hrPolicy = await fetchEffectiveHrPolicy(req.user);
+  const isLate = isLateCheckIn(now, toTimeWithSeconds(hrPolicy.lateStartTime, '09:30'));
   const serverYear = parseInt(new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric' }).format(now), 10);
   const serverMonth = parseInt(new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, month: 'numeric' }).format(now), 10);
   res.json({
@@ -211,10 +241,13 @@ router.get('/server-time', (req, res) => {
 router.get('/my-summary', async (req, res) => {
   try {
     const now = new Date();
+    const hrPolicy = await fetchEffectiveHrPolicy(req.user);
+    const lateStartCutoff = toTimeWithSeconds(hrPolicy.lateStartTime, '09:30');
+    const criticalLateCutoff = toTimeWithSeconds(hrPolicy.criticalLateTime, '09:45');
     const serverYear = parseInt(new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric' }).format(now), 10);
     const serverMonth = parseInt(new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, month: 'numeric' }).format(now), 10);
     const todayStr = getLocalDateString(now);
-    const isLate = isLateCheckIn(now, '09:30:59');
+    const isLate = isLateCheckIn(now, lateStartCutoff);
 
     const year = parseInt(req.query.year || serverYear, 10);
     const month = parseInt(req.query.month || serverMonth, 10);
@@ -242,10 +275,15 @@ router.get('/my-summary', async (req, res) => {
       }
     });
 
+    const holidayWhere = { date: { [Op.between]: [startDate, endDate] } };
+    if (!req.user.isSuperAdmin && req.user.organizationId) {
+      holidayWhere[Op.or] = [{ organizationId: req.user.organizationId }, { organizationId: null }];
+    }
+    if (!req.user.isSuperAdmin && req.user.companyId) {
+      holidayWhere[Op.and] = [{ [Op.or]: [{ companyId: req.user.companyId }, { companyId: null }] }];
+    }
     const holidays = await Holiday.findAll({
-      where: {
-        date: { [Op.between]: [startDate, endDate] }
-      },
+      where: holidayWhere,
       order: [['date', 'ASC']]
     });
 
@@ -281,8 +319,8 @@ router.get('/my-summary', async (req, res) => {
     let normalLateCount = 0;
     logs.forEach(l => {
       if (!l.checkIn) return;
-      const logDate = new Date(l.date || l.checkIn);
-      if (logDate.getDay() === 0) return; // Skip Sundays (voluntary duty)
+      const dow = getISTDayOfWeek(l.date || l.checkIn);
+      if (hrPolicy.weekOffDays.includes(dow)) return;
       const checkInIST = new Date(l.checkIn).toLocaleTimeString('en-GB', {
         timeZone: TIMEZONE,
         hour12: false,
@@ -290,20 +328,21 @@ router.get('/my-summary', async (req, res) => {
         minute: '2-digit',
         second: '2-digit'
       });
-      if (checkInIST > '09:45:59') {
+      if (checkInIST > criticalLateCutoff) {
         criticalLateCount++;
-      } else if (checkInIST > '09:30:59') {
+      } else if (checkInIST > lateStartCutoff) {
         normalLateCount++;
       }
     });
-    const latePenaltyUnits = Math.floor(criticalLateCount / 5);
-    const userMonthlyQuota = parseInt(req.user.monthlyLeaveQuota, 10) || 1;
+    const latePenaltyUnits = hrPolicy.deductionsEnabled ? Math.floor(criticalLateCount / hrPolicy.lateToCutCount) : 0;
+    const parsedQuota = parseInt(req.user.monthlyLeaveQuota, 10);
+    const userMonthlyQuota = Number.isFinite(parsedQuota) ? Math.max(0, parsedQuota) : 1;
     const approvedThisMonthDays = leaves
       .filter(l => l.status === 'approved')
       .reduce((sum, l) => {
         if (l.leaveDuration === 'half_day') return sum + 0.5;
-        const s = new Date(Math.max(new Date(l.startDate), new Date(monthStart)));
-        const e = new Date(Math.min(new Date(l.endDate), new Date(monthEnd)));
+        const s = new Date(Math.max(new Date(l.startDate), new Date(startDate)));
+        const e = new Date(Math.min(new Date(l.endDate), new Date(endDate)));
         return sum + Math.max(1, Math.round((e - s) / (1000 * 60 * 60 * 24)) + 1);
       }, 0);
     const remQuotaForLate = Math.max(0, userMonthlyQuota - approvedThisMonthDays);
@@ -392,8 +431,14 @@ router.get('/team-today', async (req, res) => {
       isActive: true,
       attendanceRequired: { [Op.ne]: false }
     };
-    if (!req.user.isSuperAdmin && req.user.organizationId) {
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Organization context required' });
+      }
       userWhere.organizationId = req.user.organizationId;
+      if (!applyCompanyScopeToUserWhere(userWhere, req.user)) {
+        return res.json({ success: true, team: [], summary: { total: 0, present: 0, late: 0, absent: 0, onLeave: 0 } });
+      }
     }
 
     if (!canSwitchAllDepts) {
@@ -708,17 +753,56 @@ router.post('/leave-request', async (req, res) => {
     if (!startDate || !endDate || !reason) {
       return res.status(400).json({ success: false, message: 'Start date, end date, and reason are required' });
     }
+    if (String(startDate) > String(endDate)) {
+      return res.status(400).json({ success: false, message: 'Start date cannot be after end date' });
+    }
+
+    const overlapping = await LeaveRequest.findOne({
+      where: {
+        userId: req.user.id,
+        status: { [Op.in]: ['pending', 'approved'] },
+        startDate: { [Op.lte]: endDate },
+        endDate: { [Op.gte]: startDate }
+      }
+    });
+    if (overlapping) {
+      return res.status(400).json({ success: false, message: 'You already have a pending or approved leave overlapping these dates' });
+    }
 
     const user = await User.findByPk(req.user.id);
-    const monthlyQuota = Number(user?.monthlyLeaveQuota ?? 1);
+    const hrPolicy = await fetchEffectiveHrPolicy(user || req.user);
+    const weekOffSet = new Set(hrPolicy.weekOffDays);
+    const criticalLateCutoff = toTimeWithSeconds(hrPolicy.criticalLateTime, '09:45');
+    const monthlyQuota = Number.isFinite(Number(user?.monthlyLeaveQuota)) ? Math.max(0, Number(user.monthlyLeaveQuota)) : 1;
 
     // Calculate month of leave startDate
-    const sDate = new Date(startDate);
+    const sDate = new Date(`${startDate}T12:00:00+05:30`);
     const y = sDate.getFullYear();
     const m = String(sDate.getMonth() + 1).padStart(2, '0');
     const monthStart = `${y}-${m}-01`;
     const lastDay = new Date(y, sDate.getMonth() + 1, 0).getDate();
     const monthEnd = `${y}-${m}-${String(lastDay).padStart(2, '0')}`;
+
+    const yearStart = `${y}-01-01`;
+    const yearEnd = `${y}-12-31`;
+    const holidayWhere = { date: { [Op.between]: [yearStart, yearEnd] } };
+    if (req.user.organizationId) {
+      holidayWhere[Op.or] = [{ organizationId: req.user.organizationId }, { organizationId: null }];
+    }
+    const holidayRows = await Holiday.findAll({ where: holidayWhere, attributes: ['date', 'companyId'], raw: true });
+    const holidaySet = new Set(holidayRows.filter(h => !h.companyId || h.companyId === req.user.companyId).map(h => String(h.date)));
+
+    const countWorkingDays = (sStr, eStr) => {
+      let count = 0;
+      const cur = new Date(`${sStr}T12:00:00+05:30`);
+      const end = new Date(`${eStr}T12:00:00+05:30`);
+      while (cur <= end) {
+        const dStr = getLocalDateString(cur);
+        if (!weekOffSet.has(getISTDayOfWeek(dStr)) && !holidaySet.has(dStr)) count++;
+        cur.setDate(cur.getDate() + 1);
+      }
+      return count;
+    };
 
     // Count already approved leaves in this month
     const existingApproved = await LeaveRequest.findAll({
@@ -734,15 +818,15 @@ router.post('/leave-request', async (req, res) => {
 
     let alreadyUsedDays = 0;
     existingApproved.forEach(l => {
-      let days = 1;
       if (l.leaveDuration === 'half_day') {
-        days = 0.5;
+        alreadyUsedDays += 0.5;
       } else if (l.startDate && l.endDate) {
-        const s = new Date(l.startDate);
-        const e = new Date(l.endDate);
-        days = Math.max(1, Math.round((e - s) / (1000 * 60 * 60 * 24)) + 1);
+        const cs = String(l.startDate) < monthStart ? monthStart : String(l.startDate);
+        const ce = String(l.endDate) > monthEnd ? monthEnd : String(l.endDate);
+        alreadyUsedDays += countWorkingDays(cs, ce);
+      } else {
+        alreadyUsedDays += 1;
       }
-      alreadyUsedDays += days;
     });
 
     const normType = (leaveType || 'casual').toLowerCase();
@@ -752,12 +836,7 @@ router.post('/leave-request', async (req, res) => {
     else if (normType === 'paid' || normType === 'earned') allocatedForType = Number(user?.paidLeaves ?? 12);
     else allocatedForType = 10;
 
-    const requestedDays = leaveDuration === 'half_day' ? 0.5 : (Math.max(1, Math.round((new Date(endDate) - new Date(startDate)) / (1000 * 60 * 60 * 24)) + 1));
-
-    // Calculate all approved and pending leaves of this type in the current year
-    const currYear = new Date().getFullYear();
-    const yearStart = `${currYear}-01-01`;
-    const yearEnd = `${currYear}-12-31`;
+    const requestedDays = leaveDuration === 'half_day' ? 0.5 : Math.max(1, countWorkingDays(startDate, endDate));
 
     const allApprovedOfThisType = await LeaveRequest.findAll({
       where: {
@@ -774,14 +853,9 @@ router.post('/leave-request', async (req, res) => {
       if ((normType === 'casual' && t === 'casual') ||
           (normType === 'sick' && t === 'sick') ||
           ((normType === 'paid' || normType === 'earned') && (t === 'paid' || t === 'earned'))) {
-        let d = 1;
-        if (l.leaveDuration === 'half_day') d = 0.5;
-        else if (l.startDate && l.endDate) {
-          const s = new Date(l.startDate);
-          const e = new Date(l.endDate);
-          d = Math.max(1, Math.round((e - s) / (1000 * 60 * 60 * 24)) + 1);
-        }
-        usedForType += d;
+        if (l.leaveDuration === 'half_day') usedForType += 0.5;
+        else if (l.startDate && l.endDate) usedForType += countWorkingDays(l.startDate, l.endDate);
+        else usedForType += 1;
       }
     });
 
@@ -800,7 +874,7 @@ router.post('/leave-request', async (req, res) => {
       });
     }
 
-    // Count critical late check-ins (>09:45 AM, excluding Sundays) for the target month
+    // Count critical late check-ins for the target month
     const monthLogs = await Attendance.findAll({
       where: {
         userId: req.user.id,
@@ -811,8 +885,7 @@ router.post('/leave-request', async (req, res) => {
 
     let criticalLateDays = 0;
     monthLogs.forEach(l => {
-      const logDate = new Date(l.date || l.checkIn);
-      if (logDate.getDay() === 0) return; // Skip Sundays
+      if (weekOffSet.has(getISTDayOfWeek(l.date || l.checkIn))) return;
       const checkInIST = new Date(l.checkIn).toLocaleTimeString('en-GB', {
         timeZone: TIMEZONE,
         hour12: false,
@@ -820,11 +893,11 @@ router.post('/leave-request', async (req, res) => {
         minute: '2-digit',
         second: '2-digit'
       });
-      if (checkInIST > '09:45:59') criticalLateDays++;
+      if (checkInIST > criticalLateCutoff) criticalLateDays++;
     });
 
-    const latePenaltyUnits = Math.floor(criticalLateDays / 5);
-    const isLossOfPay = (alreadyUsedDays + requestedDays + latePenaltyUnits) > monthlyQuota;
+    const latePenaltyUnits = hrPolicy.deductionsEnabled ? Math.floor(criticalLateDays / hrPolicy.lateToCutCount) : 0;
+    const isLossOfPay = hrPolicy.deductionsEnabled && ((alreadyUsedDays + requestedDays + latePenaltyUnits) > monthlyQuota);
 
     const leave = await LeaveRequest.create({
       userId: req.user.id,
@@ -989,8 +1062,14 @@ router.get('/leave-requests/team', async (req, res) => {
     }
 
     const userWhere = {};
-    if (!req.user.isSuperAdmin && req.user.organizationId) {
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Organization context required' });
+      }
       userWhere.organizationId = req.user.organizationId;
+      if (!applyCompanyScopeToUserWhere(userWhere, req.user)) {
+        return res.json({ success: true, leaves: [], canApproveLeaves: false, managedUsersCount: 0 });
+      }
     }
 
     if (!isAdmin) {
@@ -1131,14 +1210,14 @@ router.post('/holiday', async (req, res) => {
       const perm = await Permission.findOne({
         where: { roleId: req.user.roleId, module: 'attendance', screen: 'attendance-holidays' }
       });
-      if (perm && (perm.canCreate || perm.canEdit || perm.canView)) hasHolidayPerm = true;
+      if (perm && perm.canCreate) hasHolidayPerm = true;
     }
 
     if (!hasHolidayPerm) {
       return res.status(403).json({ success: false, message: 'Access denied: Permission to create holidays required' });
     }
 
-    const { name, date, type, description } = req.body;
+    const { name, date, type, description, companyId } = req.body;
     if (!name || !date) {
       return res.status(400).json({ success: false, message: 'Name and date are required' });
     }
@@ -1151,13 +1230,17 @@ router.post('/holiday', async (req, res) => {
 
     const allowedTypes = ['public', 'restricted', 'company'];
     const holidayType = allowedTypes.includes(type) ? type : 'public';
+    const targetCompanyId = userRole === 'company_admin'
+      ? (req.user.companyId || null)
+      : (companyId || null);
 
     const holiday = await Holiday.create({
       name: String(name).trim(),
       date: cleanDate,
       type: holidayType,
       description: description ? String(description).trim() : null,
-      organizationId: req.user.organizationId || null
+      organizationId: req.user.organizationId || null,
+      companyId: targetCompanyId
     });
 
     res.status(201).json({ success: true, message: 'Holiday created successfully', holiday });
@@ -1178,7 +1261,7 @@ router.put('/holiday/:id', async (req, res) => {
       const perm = await Permission.findOne({
         where: { roleId: req.user.roleId, module: 'attendance', screen: 'attendance-holidays' }
       });
-      if (perm && (perm.canEdit || perm.canCreate || perm.canView)) hasHolidayPerm = true;
+      if (perm && perm.canEdit) hasHolidayPerm = true;
     }
 
     if (!hasHolidayPerm) {
@@ -1190,7 +1273,7 @@ router.put('/holiday/:id', async (req, res) => {
       return res.status(404).json({ success: false, message: 'Holiday not found' });
     }
 
-    if (!req.user.isSuperAdmin && holiday.organizationId && holiday.organizationId !== req.user.organizationId) {
+    if (!req.user.isSuperAdmin && (!holiday.organizationId || holiday.organizationId !== req.user.organizationId)) {
       return res.status(403).json({ success: false, message: 'Access denied: Outside your organization' });
     }
 
@@ -1231,7 +1314,7 @@ router.delete('/holiday/:id', async (req, res) => {
       const perm = await Permission.findOne({
         where: { roleId: req.user.roleId, module: 'attendance', screen: 'attendance-holidays' }
       });
-      if (perm && (perm.canDelete || perm.canEdit || perm.canView)) hasHolidayPerm = true;
+      if (perm && perm.canDelete) hasHolidayPerm = true;
     }
 
     if (!hasHolidayPerm) {
@@ -1243,7 +1326,7 @@ router.delete('/holiday/:id', async (req, res) => {
       return res.status(404).json({ success: false, message: 'Holiday not found' });
     }
 
-    if (!req.user.isSuperAdmin && holiday.organizationId && holiday.organizationId !== req.user.organizationId) {
+    if (!req.user.isSuperAdmin && (!holiday.organizationId || holiday.organizationId !== req.user.organizationId)) {
       return res.status(403).json({ success: false, message: 'Access denied: Outside your organization' });
     }
 
@@ -1340,8 +1423,14 @@ router.get('/regularize/team-requests', async (req, res) => {
     const isDeptHead = deptScope.isDeptHead;
 
     const userWhere = {};
-    if (!req.user.isSuperAdmin && req.user.organizationId) {
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Organization context required' });
+      }
       userWhere.organizationId = req.user.organizationId;
+      if (!applyCompanyScopeToUserWhere(userWhere, req.user)) {
+        return res.json({ success: true, requests: [] });
+      }
     }
 
     if (!isSuper && !hasApprovalPerm) {
@@ -1489,7 +1578,10 @@ router.get('/payroll-summary', async (req, res) => {
       return res.status(403).json({ success: false, message: 'Access denied: You do not have permission to view payroll summary' });
     }
 
-    const orgId = req.user.isSuperAdmin ? (req.query.organizationId || req.user.organizationId || null) : (req.user.organizationId || null);
+    if (!req.user.isSuperAdmin && !req.user.organizationId) {
+      return res.status(403).json({ success: false, message: 'Organization context required' });
+    }
+    const orgId = req.user.isSuperAdmin ? (req.query.organizationId || req.user.organizationId || null) : req.user.organizationId;
 
     // Resolve month (format: YYYY-MM)
     const now = new Date();
@@ -1504,14 +1596,24 @@ router.get('/payroll-summary', async (req, res) => {
 
     const userWhere = { isActive: true };
     if (orgId) userWhere.organizationId = orgId;
+    if (!applyCompanyScopeToUserWhere(userWhere, req.user)) {
+      return res.json({
+        success: true, month: targetMonth, daysInMonth,
+        totalEmployees: 0, totalBasePayroll: 0, totalDeductions: 0, totalNetPayroll: 0, employees: []
+      });
+    }
 
+    const { Company, SalaryIncrement } = require('../models');
+    const { resolveEffectiveBaseSalary } = require('../utils/salaryResolver');
     const users = await User.findAll({
       where: userWhere,
-      attributes: ['id', 'name', 'email', 'avatar', 'baseSalary', 'monthlyLeaveQuota', 'organizationId', 'attendanceRequired', 'joiningDate', 'createdAt'],
+      attributes: ['id', 'name', 'email', 'avatar', 'baseSalary', 'monthlyLeaveQuota', 'organizationId', 'companyId', 'attendanceRequired', 'joiningDate', 'createdAt'],
       include: [
         { model: Role, as: 'role', attributes: ['id', 'name'] },
         { model: Department, as: 'department', attributes: ['id', 'name'] },
-        { model: User, as: 'manager', attributes: ['id', 'name'] }
+        { model: User, as: 'manager', attributes: ['id', 'name'] },
+        { model: Organization, as: 'organization', attributes: ['id', 'hrPolicy'] },
+        { model: Company, as: 'company', attributes: ['id', 'hrPolicy'] }
       ],
       order: [['name', 'ASC']]
     });
@@ -1541,24 +1643,38 @@ router.get('/payroll-summary', async (req, res) => {
     // Fetch holidays for this month
     const payrollHolidayWhere = { date: { [Op.between]: [startDate, endDate] } };
     if (orgId) payrollHolidayWhere[Op.or] = [{ organizationId: orgId }, { organizationId: null }];
-    const payrollHolidays = await Holiday.findAll({ where: payrollHolidayWhere, attributes: ['date'], raw: true });
-    const holidayDates = payrollHolidays.map(h => h.date);
+    const payrollHolidays = await Holiday.findAll({ where: payrollHolidayWhere, attributes: ['date', 'companyId'], raw: true });
+    const salaryIncrements = userIds.length > 0
+      ? await SalaryIncrement.findAll({ where: { userId: { [Op.in]: userIds } }, order: [['effectiveFrom', 'ASC'], ['createdAt', 'ASC']] })
+      : [];
 
     // Calculate per-employee breakdown using shared payroll calculator
     const employees = users.map(emp => {
       const empLogs = attendanceLogs.filter(l => l.userId === emp.id);
       const empLeaves = approvedLeaves.filter(l => l.userId === emp.id);
+      const empHolidays = payrollHolidays.filter(h => !h.companyId || h.companyId === emp.companyId).map(h => h.date);
+      const empIncrements = salaryIncrements.filter(inc => inc.userId === emp.id);
+      const effectiveBaseSalary = resolveEffectiveBaseSalary({
+        fallbackSalary: emp.baseSalary,
+        increments: empIncrements,
+        year,
+        month
+      });
 
       const calc = calculateMonthlyPayroll({
-        baseSalary: emp.baseSalary,
+        baseSalary: effectiveBaseSalary,
         monthlyQuota: emp.monthlyLeaveQuota,
         attendanceRequired: emp.attendanceRequired,
         year,
         month,
         attendanceLogs: empLogs,
         approvedLeaves: empLeaves,
-        holidayDates,
-        userCreatedAt: emp.joiningDate || emp.createdAt
+        holidayDates: empHolidays,
+        userCreatedAt: emp.joiningDate || emp.createdAt,
+        hrPolicy: resolveHrPolicy({
+          companyPolicy: emp.company?.hrPolicy || null,
+          orgPolicy: emp.organization?.hrPolicy || null
+        })
       });
 
       return {
@@ -1593,7 +1709,7 @@ router.get('/payroll-summary', async (req, res) => {
 
 // @desc   Manually trigger attendance check-in reminders (Admin or automated testing)
 // @route  POST /api/attendance/trigger-reminders
-router.post('/trigger-reminders', async (req, res) => {
+router.post('/trigger-reminders', adminOnly, async (req, res) => {
   try {
     const { sendAttendanceReminders } = require('../utils/attendanceReminder');
     const io = req.app.get('io');

@@ -21,6 +21,7 @@ const LeadStatus = require('./LeadStatus');
 const Plan = require('./Plan');
 const Subscription = require('./Subscription');
 const DocumentSignature = require('./DocumentSignature');
+const SalaryIncrement = require('./SalaryIncrement');
 
 // ---- Associations ----
 
@@ -112,6 +113,10 @@ Subscription.belongsTo(Organization, { foreignKey: 'organizationId', as: 'organi
 Plan.hasMany(Subscription, { foreignKey: 'planId', as: 'subscriptions' });
 Subscription.belongsTo(Plan, { foreignKey: 'planId', as: 'plan' });
 
+// SalaryIncrement associations
+SalaryIncrement.belongsTo(User, { foreignKey: 'userId', as: 'user', onDelete: 'CASCADE', constraints: false });
+User.hasMany(SalaryIncrement, { foreignKey: 'userId', as: 'salaryIncrements', onDelete: 'CASCADE', constraints: false });
+
 module.exports = { 
-  User, Role, Permission, Organization, Company, Department, Lead, Project, DesignOrder, AuditLog, Attendance, LeaveRequest, AttendanceRegularization, Holiday, ChatServer, ChatMessage, PushSubscription, Expo, LeadStatus, Plan, Subscription, DocumentSignature 
+  User, Role, Permission, Organization, Company, Department, Lead, Project, DesignOrder, AuditLog, Attendance, LeaveRequest, AttendanceRegularization, Holiday, ChatServer, ChatMessage, PushSubscription, Expo, LeadStatus, Plan, Subscription, DocumentSignature, SalaryIncrement 
 };

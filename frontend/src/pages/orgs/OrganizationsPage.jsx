@@ -6,12 +6,31 @@ import PaginationBar from '../../components/PaginationBar';
 import api from '../../api/axios';
 import DeleteDependencyModal from '../../components/DeleteDependencyModal';
 
+const DEFAULT_HR_POLICY = {
+  deductionsEnabled: true,
+  lateStartTime: '09:30',
+  criticalLateTime: '09:45',
+  lateToCutCount: 5,
+  weekOffDays: [0]
+};
+
+const WEEK_DAYS = [
+  { val: 0, label: 'Sun' },
+  { val: 1, label: 'Mon' },
+  { val: 2, label: 'Tue' },
+  { val: 3, label: 'Wed' },
+  { val: 4, label: 'Thu' },
+  { val: 5, label: 'Fri' },
+  { val: 6, label: 'Sat' }
+];
+
 const OrgModal = ({ org, onClose, onSaved }) => {
   const [form, setForm] = useState({
     name: org?.name || '', code: org?.code || '',
     description: org?.description || '', address: org?.address || '',
     phone: org?.phone || '', email: org?.email || '',
-    website: org?.website || '', isActive: org?.isActive ?? true
+    website: org?.website || '', isActive: org?.isActive ?? true,
+    hrPolicy: org?.hrPolicy ? { ...DEFAULT_HR_POLICY, ...org.hrPolicy } : { ...DEFAULT_HR_POLICY }
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -75,6 +94,71 @@ const OrgModal = ({ org, onClose, onSaved }) => {
                 </select>
               </div>
             )}
+            <div style={{ marginTop: 8, padding: 12, background: 'rgba(16, 185, 129, 0.06)', border: '1px solid rgba(16, 185, 129, 0.22)', borderRadius: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#10b981' }}>⏱️ Default Organization HR & Deduction Policy</span>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={form.hrPolicy?.deductionsEnabled !== false}
+                    onChange={e => setForm(p => ({ ...p, hrPolicy: { ...(p.hrPolicy || DEFAULT_HR_POLICY), deductionsEnabled: e.target.checked } }))}
+                    style={{ accentColor: '#10b981' }}
+                  />
+                  Enable Salary Deductions
+                </label>
+              </div>
+              <div className="grid-3">
+                <div className="form-group" style={{ marginBottom: 8 }}>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Late Start Time</label>
+                  <input
+                    type="time"
+                    className="form-control"
+                    value={form.hrPolicy?.lateStartTime || '09:30'}
+                    onChange={e => setForm(p => ({ ...p, hrPolicy: { ...(p.hrPolicy || DEFAULT_HR_POLICY), lateStartTime: e.target.value } }))}
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: 8 }}>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Critical Late Cut-off</label>
+                  <input
+                    type="time"
+                    className="form-control"
+                    value={form.hrPolicy?.criticalLateTime || '09:45'}
+                    onChange={e => setForm(p => ({ ...p, hrPolicy: { ...(p.hrPolicy || DEFAULT_HR_POLICY), criticalLateTime: e.target.value } }))}
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: 8 }}>
+                  <label className="form-label" style={{ fontSize: '0.72rem' }}>Lates = 1 Day Cut</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="31"
+                    className="form-control"
+                    value={form.hrPolicy?.lateToCutCount ?? 5}
+                    onChange={e => setForm(p => ({ ...p, hrPolicy: { ...(p.hrPolicy || DEFAULT_HR_POLICY), lateToCutCount: parseInt(e.target.value, 10) || 5 } }))}
+                  />
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 4 }}>
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Week-Off Days:</span>
+                {WEEK_DAYS.map(d => {
+                  const active = (form.hrPolicy?.weekOffDays || [0]).includes(d.val);
+                  return (
+                    <label key={d.val} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.74rem', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={active}
+                        onChange={() => {
+                          const curr = form.hrPolicy?.weekOffDays || [0];
+                          const next = active ? curr.filter(x => x !== d.val) : [...curr, d.val];
+                          setForm(p => ({ ...p, hrPolicy: { ...(p.hrPolicy || DEFAULT_HR_POLICY), weekOffDays: next } }));
+                        }}
+                      />
+                      {d.label}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
           </div>
           <div className="modal-footer">
             <button type="button" className="btn btn-outline" onClick={onClose}>Cancel</button>

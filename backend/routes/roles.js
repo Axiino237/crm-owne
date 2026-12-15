@@ -13,7 +13,11 @@ router.get('/', checkPermission('roles', 'roles-list', 'canView'), async (req, r
     const { search = '' } = req.query;
     const where = {};
     if (search) where.name = { [Op.iLike]: `%${search}%` };
-    if (!req.user.isSuperAdmin) where.level = { [Op.notIn]: ['super_admin'] };
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId) return res.json({ success: true, roles: [] });
+      where.level = { [Op.notIn]: ['super_admin'] };
+      where.organizationId = req.user.organizationId;
+    }
 
     const roles = await Role.findAll({
       where,
@@ -32,8 +36,14 @@ router.get('/', checkPermission('roles', 'roles-list', 'canView'), async (req, r
 // GET /api/roles/all (for dropdowns)
 router.get('/all', async (req, res) => {
   try {
+    const where = { isActive: true };
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId) return res.json({ success: true, roles: [] });
+      where.level = { [Op.notIn]: ['super_admin'] };
+      where.organizationId = req.user.organizationId;
+    }
     const roles = await Role.findAll({
-      where: { isActive: true },
+      where,
       attributes: ['id', 'name', 'code', 'level'],
       order: [['name', 'ASC']]
     });
@@ -53,6 +63,9 @@ router.get('/:id', checkPermission('roles', 'roles-list', 'canView'), async (req
       ]
     });
     if (!role) return res.status(404).json({ success: false, message: 'Role not found' });
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || (role.organizationId && role.organizationId !== req.user.organizationId))) {
+      return res.status(403).json({ success: false, message: 'Access denied: Role belongs to another organization' });
+    }
     res.json({ success: true, role });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
@@ -66,10 +79,18 @@ router.post('/', adminOnly, checkPermission('roles', 'roles-list', 'canCreate'),
     if (!name)
       return res.status(400).json({ success: false, message: 'Name is required' });
 
+    if (!req.user.isSuperAdmin && level === 'super_admin') {
+      return res.status(403).json({ success: false, message: 'Cannot create Super Admin role' });
+    }
+    if (!req.user.isSuperAdmin && req.user.role?.level === 'company_admin' && level === 'org_admin') {
+      return res.status(403).json({ success: false, message: 'Company Admin cannot create Organization Admin role' });
+    }
+    const targetOrgId = req.user.isSuperAdmin ? (organizationId || null) : (req.user.organizationId || null);
+
     let finalCode = code?.toUpperCase();
     if (finalCode) {
-      const existing = await Role.findOne({ where: { code: finalCode } });
-      if (existing) return res.status(400).json({ success: false, message: 'Role code already exists' });
+      const existing = await Role.findOne({ where: { code: finalCode, organizationId: targetOrgId } });
+      if (existing) return res.status(400).json({ success: false, message: 'Role code already exists in this organization' });
     }
 
     const role = await Role.create({
@@ -77,7 +98,7 @@ router.post('/', adminOnly, checkPermission('roles', 'roles-list', 'canCreate'),
       code: finalCode || undefined, 
       description,
       level: level || 'user',
-      organizationId: organizationId || null,
+      organizationId: targetOrgId,
       companyId: companyId || null,
       createdById: req.user.id
     });
@@ -95,6 +116,21 @@ router.post('/', adminOnly, checkPermission('roles', 'roles-list', 'canCreate'),
 router.put('/:id', adminOnly, checkPermission('roles', 'roles-list', 'canEdit'), async (req, res) => {
   try {
     const role = await Role.findByPk(req.params.id);
+    if (!role) return res.status(404).json({ success: false, message: 'Role not found' });
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || (role.organizationId && role.organizationId !== req.user.organizationId))) {
+      return res.status(403).json({ success: false, message: 'Access denied: Role belongs to another organization' });
+    }
+    if (!req.user.isSuperAdmin) {
+      if (!role.organizationId || role.organizationId !== req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Access denied: Cannot modify system or cross-organization role' });
+      }
+      if (req.body.level === 'super_admin') {
+        return res.status(403).json({ success: false, message: 'Cannot escalate role to super_admin' });
+      }
+      if (req.user.role?.level === 'company_admin' && req.body.level === 'org_admin') {
+        return res.status(403).json({ success: false, message: 'Company Admin cannot escalate role to org_admin' });
+      }
+    }
     if (role.isSystem) {
       const { name, description } = req.body;
       const updates = {};
@@ -115,7 +151,7 @@ router.put('/:id', adminOnly, checkPermission('roles', 'roles-list', 'canEdit'),
     if (description !== undefined) updates.description = description;
     if (level) updates.level = level;
     if (isActive !== undefined) updates.isActive = isActive;
-    if (organizationId !== undefined) updates.organizationId = organizationId || null;
+    if (req.user.isSuperAdmin && organizationId !== undefined) updates.organizationId = organizationId || null;
     if (companyId !== undefined) updates.companyId = companyId || null;
 
     await role.update(updates);
@@ -138,6 +174,9 @@ router.get('/:id/dependencies', adminOnly, async (req, res) => {
   try {
     const role = await Role.findByPk(req.params.id);
     if (!role) return res.status(404).json({ success: false, message: 'Role not found' });
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || (role.organizationId && role.organizationId !== req.user.organizationId))) {
+      return res.status(403).json({ success: false, message: 'Access denied: Role belongs to another organization' });
+    }
 
     const { User } = require('../models');
     const users = await User.findAll({
@@ -184,6 +223,9 @@ router.delete('/:id', adminOnly, checkPermission('roles', 'roles-list', 'canDele
   try {
     const role = await Role.findByPk(req.params.id);
     if (!role) return res.status(404).json({ success: false, message: 'Role not found' });
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || (role.organizationId && role.organizationId !== req.user.organizationId))) {
+      return res.status(403).json({ success: false, message: 'Access denied: Role belongs to another organization' });
+    }
     if (role.isSystem) return res.status(403).json({ success: false, message: 'Cannot delete system role' });
 
     const { User, Permission } = require('../models');

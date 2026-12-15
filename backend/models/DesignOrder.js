@@ -45,6 +45,11 @@ const DesignOrder = sequelize.define('DesignOrder', {
     allowNull: true,
     references: { model: 'crm_organizations', key: 'id' }
   },
+  companyId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: { model: 'crm_companies', key: 'id' }
+  },
   submittedBy: {
     type: DataTypes.UUID,
     allowNull: true,

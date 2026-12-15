@@ -32,6 +32,7 @@ const UserModal = ({ user, defaultCompanyId, onClose, onSaved }) => {
     sickLeaves: user?.sickLeaves ?? 8,
     baseSalary: user?.baseSalary !== undefined && user?.baseSalary !== null ? user.baseSalary : '',
     monthlyLeaveQuota: user?.monthlyLeaveQuota !== undefined && user?.monthlyLeaveQuota !== null ? user.monthlyLeaveQuota : 1,
+    joiningDate: user?.joiningDate ? String(user.joiningDate).slice(0, 10) : '',
     managerId: user?.manager?.id || user?.managerId || '',
   });
   const [roles, setRoles] = useState([]);
@@ -39,6 +40,9 @@ const UserModal = ({ user, defaultCompanyId, onClose, onSaved }) => {
   const [companies, setCompanies] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [managers, setManagers] = useState([]);
+  const [increments, setIncrements] = useState([]);
+  const [incForm, setIncForm] = useState({ newSalary: '', effectiveFrom: '', reason: '' });
+  const [incSaving, setIncSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -52,7 +56,47 @@ const UserModal = ({ user, defaultCompanyId, onClose, onSaved }) => {
       setOrgs(o.data.organizations || []);
       setCompanies(c.data.companies || []);
     }).catch(() => {});
-  }, []);
+    if (user?.id) {
+      api.get(`/uam/users/${user.id}/increments`)
+        .then(r => setIncrements(r.data.increments || []))
+        .catch(() => {});
+    }
+  }, [user?.id]);
+
+  const handleAddIncrement = async () => {
+    if (!user?.id) return;
+    if (!incForm.newSalary || !incForm.effectiveFrom) {
+      toast.error('Enter New Salary and Effective From date');
+      return;
+    }
+    setIncSaving(true);
+    try {
+      const res = await api.post(`/uam/users/${user.id}/increments`, incForm);
+      if (res.data.success) {
+        setIncrements(prev => [...prev, res.data.increment].sort((a, b) => String(a.effectiveFrom).localeCompare(String(b.effectiveFrom))));
+        const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+        if (incForm.effectiveFrom <= todayStr) {
+          setForm(p => ({ ...p, baseSalary: incForm.newSalary }));
+        }
+        setIncForm({ newSalary: '', effectiveFrom: '', reason: '' });
+        toast.success('Salary increment scheduled!');
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to save increment');
+    }
+    setIncSaving(false);
+  };
+
+  const handleDeleteIncrement = async (incId) => {
+    if (!user?.id) return;
+    try {
+      await api.delete(`/uam/users/${user.id}/increments/${incId}`);
+      setIncrements(prev => prev.filter(i => i.id !== incId));
+      toast.success('Increment removed');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to remove increment');
+    }
+  };
 
   // Fetch managers strictly scoped to selected organization
   useEffect(() => {
@@ -223,7 +267,6 @@ const UserModal = ({ user, defaultCompanyId, onClose, onSaved }) => {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10 }}>
                 {companies.map(c => {
                   const isSelected = form.companyIds?.includes(c.id);
-                  const isAxiino = c.name.toLowerCase().includes('axiino');
                   return (
                     <div
                       key={c.id}
@@ -271,7 +314,7 @@ const UserModal = ({ user, defaultCompanyId, onClose, onSaved }) => {
                           overflow: 'hidden',
                           textOverflow: 'ellipsis'
                         }}>
-                          {isAxiino ? '🚀 ' : '🏭 '} {c.name}
+                          🏢 {c.name}
                         </div>
                         {c.code && (
                           <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
@@ -423,6 +466,19 @@ const UserModal = ({ user, defaultCompanyId, onClose, onSaved }) => {
                     Leaves exceeding this quota in a month become Loss of Pay (LOP).
                   </small>
                 </div>
+                <div className="form-group" style={{ marginBottom: 10 }}>
+                  <label className="form-label" style={{ fontSize: '0.75rem' }}>Joining Date (for Salary Pro-Ration)</label>
+                  <input
+                    type="date"
+                    className="form-control"
+                    value={form.joiningDate}
+                    onChange={e => setForm(p => ({ ...p, joiningDate: e.target.value }))}
+                    id="user-joining-date"
+                  />
+                  <small style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>
+                    Mid-month joiners are pro-rated from this date; pre-joining days are not marked absent.
+                  </small>
+                </div>
               </div>
 
               <div className="form-group" style={{ marginBottom: 0 }}>
@@ -445,6 +501,66 @@ const UserModal = ({ user, defaultCompanyId, onClose, onSaved }) => {
                 </small>
               </div>
             </div>
+
+            {user?.id && (
+              <div style={{ marginTop: 12, padding: '14px 16px', background: 'rgba(56, 189, 248, 0.05)', border: '1px solid rgba(56, 189, 248, 0.2)', borderRadius: 10 }}>
+                <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#38bdf8', marginBottom: 10 }}>
+                  📈 Salary Increments & Scheduled Revisions
+                </div>
+                <div className="grid-3" style={{ gap: 8, marginBottom: 8 }}>
+                  <input
+                    type="number"
+                    min="0"
+                    step="100"
+                    className="form-control"
+                    placeholder="New Salary (₹)"
+                    value={incForm.newSalary}
+                    onChange={e => setIncForm(p => ({ ...p, newSalary: e.target.value }))}
+                  />
+                  <input
+                    type="date"
+                    className="form-control"
+                    value={incForm.effectiveFrom}
+                    onChange={e => setIncForm(p => ({ ...p, effectiveFrom: e.target.value }))}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={handleAddIncrement}
+                    disabled={incSaving}
+                  >
+                    {incSaving ? 'Saving...' : '+ Add Increment'}
+                  </button>
+                </div>
+                <input
+                  className="form-control"
+                  style={{ marginBottom: 10 }}
+                  placeholder="Reason / Note (e.g. 6-month appraisal hike)"
+                  value={incForm.reason}
+                  onChange={e => setIncForm(p => ({ ...p, reason: e.target.value }))}
+                />
+                {increments.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {increments.map(inc => (
+                      <div key={inc.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.76rem', padding: '6px 10px', borderRadius: 6, background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
+                        <div>
+                          <strong>₹{Number(inc.previousSalary).toLocaleString()} → ₹{Number(inc.newSalary).toLocaleString()}</strong>
+                          <span style={{ color: 'var(--text-muted)', marginLeft: 8 }}>from {inc.effectiveFrom}</span>
+                          {inc.reason && <span style={{ color: '#38bdf8', marginLeft: 8 }}>({inc.reason})</span>}
+                        </div>
+                        <button type="button" className="btn btn-icon btn-sm" onClick={() => handleDeleteIncrement(inc.id)} title="Remove">
+                          <RiDeleteBinLine />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    No scheduled or past increments yet. Old payslips stay locked to prior salary when you schedule an effective date.
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="modal-footer">

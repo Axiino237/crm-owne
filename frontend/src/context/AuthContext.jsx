@@ -88,6 +88,11 @@ export const AuthProvider = ({ children }) => {
       if (comp?.terminology && comp.terminology[key]) return comp.terminology[key];
     } else if (companies.length === 1 && companies[0]?.terminology?.[key]) {
       return companies[0].terminology[key];
+    } else if (companies.length > 1) {
+      const vals = companies.map(c => c?.terminology?.[key]).filter(Boolean);
+      if (vals.length === companies.length && vals.every(v => v === vals[0])) {
+        return vals[0];
+      }
     }
     return fallback;
   }, [companies, selectedCompanyId]);
@@ -263,8 +268,8 @@ export const AuthProvider = ({ children }) => {
       { path: '/uam/permissions', module: 'permissions', screen: 'permissions-list' },
       { path: '/companies', module: 'companies', screen: 'companies-list' },
       { path: '/departments', module: 'departments', screen: 'departments-list' },
-      { path: '/hierarchy', module: 'departments', screen: 'departments-list' },
-      { path: '/team-monitor', module: 'departments', screen: 'departments-list' },
+      { path: '/hierarchy', module: 'departments', screen: 'hierarchy-studio' },
+      { path: '/team-monitor', module: 'departments', screen: 'team-monitor' },
       { path: '/org-overview', module: 'dashboard', screen: 'org-overview' },
       { path: '/profile', always: true }
     ];

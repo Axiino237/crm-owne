@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { Op } = require('sequelize');
-const { User, Role, Organization, Company, Department } = require('../models');
+const { User, Role, Organization, Company, Department, SalaryIncrement } = require('../models');
 const { protect } = require('../middleware/auth');
 const { checkPermission } = require('../middleware/permission');
 
@@ -12,33 +12,44 @@ router.get('/users', checkPermission('uam', 'users-list', 'canView'), async (req
   try {
     const { page = 1, limit = 10, search = '', companyId, departmentId } = req.query;
     const where = {};
+    const andConditions = [];
     if (search) {
-      where[Op.or] = [
-        { name: { [Op.iLike]: `%${search}%` } },
-        { email: { [Op.iLike]: `%${search}%` } }
-      ];
+      andConditions.push({
+        [Op.or]: [
+          { name: { [Op.iLike]: `%${search}%` } },
+          { email: { [Op.iLike]: `%${search}%` } }
+        ]
+      });
     }
     const isDirectorOrSuper = req.user.isSuperAdmin ||
       req.user.role?.level === 'super_admin' ||
-      req.user.role?.level === 'org_admin' ||
-      (req.user.role?.name && req.user.role.name.toLowerCase().includes('director'));
+      req.user.role?.level === 'org_admin';
 
     // Scope: super admin sees all, others scoped to their org
-    if (!req.user.isSuperAdmin && req.user.organizationId)
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId) {
+        return res.json({ success: true, total: 0, page: 1, limit: 10, totalPages: 1, users: [] });
+      }
       where.organizationId = req.user.organizationId;
+    }
 
     // Company filter: If companyId is passed (and not 'all'), filter by companyId or companyIds JSONB
     if (companyId && companyId !== 'all') {
-      where[Op.or] = [
-        { companyId },
-        { companyIds: { [Op.contains]: [companyId] } }
-      ];
+      andConditions.push({
+        [Op.or]: [
+          { companyId },
+          { companyIds: { [Op.contains]: [companyId] } }
+        ]
+      });
     } else if (!isDirectorOrSuper && req.user.companyId && req.user.role?.level === 'company_admin') {
-      where[Op.or] = [
-        { companyId: req.user.companyId },
-        { companyIds: { [Op.contains]: [req.user.companyId] } }
-      ];
+      andConditions.push({
+        [Op.or]: [
+          { companyId: req.user.companyId },
+          { companyIds: { [Op.contains]: [req.user.companyId] } }
+        ]
+      });
     }
+    if (andConditions.length > 0) where[Op.and] = andConditions;
 
     if (departmentId && departmentId !== 'all') where.departmentId = departmentId;
 
@@ -78,9 +89,18 @@ router.get('/users', checkPermission('uam', 'users-list', 'canView'), async (req
 // GET /api/uam/managers - Get potential managers within organization
 router.get('/managers', checkPermission('uam', 'users-list', 'canView'), async (req, res) => {
   try {
-    const orgId = req.user.isSuperAdmin ? (req.query.organizationId || null) : (req.user.organizationId || null);
+    if (!req.user.isSuperAdmin && !req.user.organizationId) {
+      return res.json({ success: true, managers: [] });
+    }
+    const orgId = req.user.isSuperAdmin ? (req.query.organizationId || null) : req.user.organizationId;
     const where = { isActive: true };
     if (orgId) where.organizationId = orgId;
+    if (!req.user.isSuperAdmin && req.user.role?.level === 'company_admin' && req.user.companyId) {
+      where[Op.or] = [
+        { companyId: req.user.companyId },
+        { companyIds: { [Op.contains]: [req.user.companyId] } }
+      ];
+    }
 
     const managers = await User.findAll({
       where,
@@ -112,6 +132,9 @@ router.get('/users/:id', checkPermission('uam', 'users-list', 'canView'), async 
       ]
     });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || user.organizationId !== req.user.organizationId)) {
+      return res.status(403).json({ success: false, message: 'Access denied: User belongs to another organization' });
+    }
     res.json({ success: true, user });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
@@ -121,7 +144,7 @@ router.get('/users/:id', checkPermission('uam', 'users-list', 'canView'), async 
 // POST /api/uam/users
 router.post('/users', checkPermission('uam', 'users-list', 'canCreate'), async (req, res) => {
   try {
-    const { name, email, password, phone, roleId, organizationId, companyId, companyIds, companyAccess, departmentId, paidLeaves, casualLeaves, sickLeaves, baseSalary, monthlyLeaveQuota, managerId, attendanceRequired } = req.body;
+    const { name, email, password, phone, roleId, organizationId, companyId, companyIds, companyAccess, departmentId, paidLeaves, casualLeaves, sickLeaves, baseSalary, monthlyLeaveQuota, managerId, attendanceRequired, joiningDate } = req.body;
     if (!name || !email || !password || !roleId)
       return res.status(400).json({ success: false, message: 'Name, email, password and role are required' });
 
@@ -132,8 +155,17 @@ router.post('/users', checkPermission('uam', 'users-list', 'canCreate'), async (
     if (!role) return res.status(400).json({ success: false, message: 'Invalid role' });
     if (role.level === 'super_admin')
       return res.status(403).json({ success: false, message: 'Cannot create Super Admin via UAM' });
+    if (!req.user.isSuperAdmin && req.user.role?.level === 'company_admin' && role.level === 'org_admin') {
+      return res.status(403).json({ success: false, message: 'Company Admin cannot assign Organization Admin role' });
+    }
 
     const targetOrgId = req.user.isSuperAdmin ? (organizationId || null) : (req.user.organizationId || null);
+    if (!req.user.isSuperAdmin && !targetOrgId) {
+      return res.status(403).json({ success: false, message: 'Organization context required' });
+    }
+    if (!req.user.isSuperAdmin && role.organizationId && role.organizationId !== targetOrgId) {
+      return res.status(403).json({ success: false, message: 'Role belongs to another organization' });
+    }
 
     if (targetOrgId) {
       const { checkPlanQuota } = require('../utils/subscriptionGuard');
@@ -144,11 +176,15 @@ router.post('/users', checkPermission('uam', 'users-list', 'canCreate'), async (
     }
     
     // Resolve multi-company selection
-    const resolvedCompanyIds = Array.isArray(companyIds) 
+    const isCompanyAdmin = !req.user.isSuperAdmin && req.user.role?.level === 'company_admin';
+    const rawCompanyIds = Array.isArray(companyIds)
       ? Array.from(new Set(companyIds.filter(Boolean)))
       : (companyId ? [companyId] : []);
-    const resolvedCompanyId = (req.user.role?.level === 'company_admin') 
-      ? (req.user.companyId || null) 
+    const resolvedCompanyIds = isCompanyAdmin
+      ? (req.user.companyId ? [req.user.companyId] : [])
+      : rawCompanyIds;
+    const resolvedCompanyId = isCompanyAdmin
+      ? (req.user.companyId || null)
       : (resolvedCompanyIds[0] || companyId || null);
     const resolvedCompanyAccess = resolvedCompanyIds.length > 1 ? 'both' : (companyAccess || 'single');
 
@@ -165,6 +201,12 @@ router.post('/users', checkPermission('uam', 'users-list', 'canCreate'), async (
       validManagerId = mgr.id;
     }
 
+      const safeInt = (v, def) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.max(0, n) : def; };
+      const safeFloat = (v, def) => { const n = parseFloat(v); return Number.isFinite(n) ? Math.max(0, n) : def; };
+      const normalizedJoiningDate = joiningDate && /^\d{4}-\d{2}-\d{2}$/.test(String(joiningDate).trim())
+        ? String(joiningDate).trim()
+        : null;
+
     const user = await User.create({
       name, email: email.toLowerCase(), password, phone,
       roleId,
@@ -174,11 +216,12 @@ router.post('/users', checkPermission('uam', 'users-list', 'canCreate'), async (
       companyAccess: resolvedCompanyAccess,
       departmentId: departmentId || null,
       attendanceRequired: attendanceRequired !== undefined ? Boolean(attendanceRequired) : true,
-      paidLeaves: paidLeaves !== undefined && paidLeaves !== '' ? parseInt(paidLeaves, 10) : 12,
-      casualLeaves: casualLeaves !== undefined && casualLeaves !== '' ? parseInt(casualLeaves, 10) : 10,
-      sickLeaves: sickLeaves !== undefined && sickLeaves !== '' ? parseInt(sickLeaves, 10) : 8,
-      baseSalary: baseSalary !== undefined && baseSalary !== '' ? parseFloat(baseSalary) : 0,
-      monthlyLeaveQuota: monthlyLeaveQuota !== undefined && monthlyLeaveQuota !== '' ? parseInt(monthlyLeaveQuota, 10) : 1,
+      paidLeaves: paidLeaves !== undefined && paidLeaves !== '' ? safeInt(paidLeaves, 12) : 12,
+      casualLeaves: casualLeaves !== undefined && casualLeaves !== '' ? safeInt(casualLeaves, 10) : 10,
+      sickLeaves: sickLeaves !== undefined && sickLeaves !== '' ? safeInt(sickLeaves, 8) : 8,
+      baseSalary: baseSalary !== undefined && baseSalary !== '' ? safeFloat(baseSalary, 0) : 0,
+      monthlyLeaveQuota: monthlyLeaveQuota !== undefined && monthlyLeaveQuota !== '' ? safeInt(monthlyLeaveQuota, 1) : 1,
+      joiningDate: normalizedJoiningDate,
       managerId: validManagerId,
       createdById: req.user.id
     });
@@ -210,17 +253,37 @@ router.put('/users/:id', checkPermission('uam', 'users-list', 'canEdit'), async 
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
     if (user.isSuperAdmin) return res.status(403).json({ success: false, message: 'Cannot edit Super Admin' });
 
-    if (!req.user.isSuperAdmin && user.organizationId && req.user.organizationId && user.organizationId !== req.user.organizationId) {
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || user.organizationId !== req.user.organizationId)) {
       return res.status(403).json({ success: false, message: 'Access denied: You cannot edit users from another organization' });
     }
+    if (!req.user.isSuperAdmin && req.user.role?.level === 'company_admin' && req.user.companyId) {
+      const userComps = Array.isArray(user.companyIds) && user.companyIds.length > 0 ? user.companyIds : (user.companyId ? [user.companyId] : []);
+      if (!userComps.includes(req.user.companyId)) {
+        return res.status(403).json({ success: false, message: 'Access denied: User belongs to another company' });
+      }
+    }
 
-    const { name, email, phone, roleId, organizationId, companyId, companyIds, companyAccess, departmentId, isActive, attendanceRequired, paidLeaves, casualLeaves, sickLeaves, baseSalary, monthlyLeaveQuota, managerId } = req.body;
+    const { name, email, phone, roleId, organizationId, companyId, companyIds, companyAccess, departmentId, isActive, attendanceRequired, paidLeaves, casualLeaves, sickLeaves, baseSalary, monthlyLeaveQuota, managerId, joiningDate } = req.body;
+
+    if (isActive === true && user.isActive === false && user.organizationId) {
+      const { checkPlanQuota } = require('../utils/subscriptionGuard');
+      const quota = await checkPlanQuota(user.organizationId, 'users');
+      if (!quota.allowed) {
+        return res.status(quota.statusCode || 403).json({ success: false, message: quota.message });
+      }
+    }
 
     if (roleId) {
       const role = await Role.findByPk(roleId);
       if (!role) return res.status(400).json({ success: false, message: 'Invalid role' });
       if (role.level === 'super_admin' && !req.user.isSuperAdmin) {
         return res.status(403).json({ success: false, message: 'Only Super Admin can assign a Super Admin role' });
+      }
+      if (!req.user.isSuperAdmin && req.user.role?.level === 'company_admin' && role.level === 'org_admin') {
+        return res.status(403).json({ success: false, message: 'Company Admin cannot assign Organization Admin role' });
+      }
+      if (!req.user.isSuperAdmin && role.organizationId && role.organizationId !== req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Role belongs to another organization' });
       }
     }
 
@@ -246,11 +309,14 @@ router.put('/users/:id', checkPermission('uam', 'users-list', 'canEdit'), async 
     if (departmentId !== undefined) updates.departmentId = departmentId || null;
     if (isActive !== undefined) updates.isActive = isActive;
     if (attendanceRequired !== undefined) updates.attendanceRequired = Boolean(attendanceRequired);
-    if (paidLeaves !== undefined) updates.paidLeaves = paidLeaves === '' ? 0 : parseInt(paidLeaves, 10);
-    if (casualLeaves !== undefined) updates.casualLeaves = casualLeaves === '' ? 0 : parseInt(casualLeaves, 10);
-    if (sickLeaves !== undefined) updates.sickLeaves = sickLeaves === '' ? 0 : parseInt(sickLeaves, 10);
-    if (baseSalary !== undefined) updates.baseSalary = baseSalary === '' ? 0 : parseFloat(baseSalary);
-    if (monthlyLeaveQuota !== undefined) updates.monthlyLeaveQuota = monthlyLeaveQuota === '' ? 1 : parseInt(monthlyLeaveQuota, 10);
+    if (paidLeaves !== undefined) { const n = parseInt(paidLeaves, 10); updates.paidLeaves = paidLeaves === '' ? 0 : (Number.isFinite(n) ? Math.max(0, n) : 0); }
+    if (casualLeaves !== undefined) { const n = parseInt(casualLeaves, 10); updates.casualLeaves = casualLeaves === '' ? 0 : (Number.isFinite(n) ? Math.max(0, n) : 0); }
+    if (sickLeaves !== undefined) { const n = parseInt(sickLeaves, 10); updates.sickLeaves = sickLeaves === '' ? 0 : (Number.isFinite(n) ? Math.max(0, n) : 0); }
+    if (baseSalary !== undefined) { const n = parseFloat(baseSalary); updates.baseSalary = baseSalary === '' ? 0 : (Number.isFinite(n) ? Math.max(0, n) : 0); }
+    if (monthlyLeaveQuota !== undefined) { const n = parseInt(monthlyLeaveQuota, 10); updates.monthlyLeaveQuota = monthlyLeaveQuota === '' ? 1 : (Number.isFinite(n) ? Math.max(0, n) : 1); }
+    if (joiningDate !== undefined) {
+      updates.joiningDate = joiningDate && /^\d{4}-\d{2}-\d{2}$/.test(String(joiningDate).trim()) ? String(joiningDate).trim() : null;
+    }
 
     if (managerId !== undefined) {
       if (managerId === user.id) {
@@ -301,7 +367,7 @@ router.patch('/users/:id/attendance-requirement', checkPermission('uam', 'users-
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
     if (user.isSuperAdmin) return res.status(403).json({ success: false, message: 'Cannot edit Super Admin' });
 
-    if (!req.user.isSuperAdmin && user.organizationId && req.user.organizationId && user.organizationId !== req.user.organizationId) {
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || user.organizationId !== req.user.organizationId)) {
       return res.status(403).json({ success: false, message: 'Access denied: You cannot edit users from another organization' });
     }
 
@@ -332,49 +398,60 @@ router.delete('/users/:id', checkPermission('uam', 'users-list', 'canDelete'), a
     if (user.isSuperAdmin) return res.status(403).json({ success: false, message: 'Cannot delete Super Admin' });
     if (user.id === req.user.id) return res.status(400).json({ success: false, message: 'Cannot delete your own account' });
 
-    if (!req.user.isSuperAdmin && user.organizationId && req.user.organizationId && user.organizationId !== req.user.organizationId) {
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || user.organizationId !== req.user.organizationId)) {
       return res.status(403).json({ success: false, message: 'Access denied: You cannot delete users from another organization' });
+    }
+    if (!req.user.isSuperAdmin && req.user.role?.level === 'company_admin' && req.user.companyId) {
+      const userComps = Array.isArray(user.companyIds) && user.companyIds.length > 0 ? user.companyIds : (user.companyId ? [user.companyId] : []);
+      if (!userComps.includes(req.user.companyId)) {
+        return res.status(403).json({ success: false, message: 'Access denied: User belongs to another company' });
+      }
     }
 
     const userId = user.id;
     const {
-      Attendance, Lead, DesignOrder, LeaveRequest,
+      Attendance, AttendanceRegularization, Lead, DesignOrder, LeaveRequest,
       ChatMessage, AuditLog
     } = require('../models');
+    const { sequelize } = require('../config/db');
 
-    // 1. Delete records that cannot have null userId (allowNull: false)
-    if (Attendance) {
-      await Attendance.destroy({ where: { userId } }).catch(err => console.error('Error deleting user attendance:', err.message));
-    }
-    if (LeaveRequest) {
-      await LeaveRequest.destroy({ where: { userId } }).catch(err => console.error('Error deleting user leave requests:', err.message));
-      await LeaveRequest.update({ approvedBy: null }, { where: { approvedBy: userId } }).catch(err => console.error('Error nullifying leave approvals:', err.message));
-    }
-    if (ChatMessage) {
-      await ChatMessage.destroy({ 
-        where: { 
-          [Op.or]: [
-            { senderId: userId },
-            { receiverId: userId }
-          ] 
-        } 
-      }).catch(err => console.error('Error deleting user chat messages:', err.message));
-    }
-
-    // 2. Nullify records that allow null userId (allowNull: true)
-    if (Lead) {
-      await Lead.update({ assignedTo: null }, { where: { assignedTo: userId } }).catch(err => console.error('Error nullifying lead assignment:', err.message));
-    }
-    if (DesignOrder) {
-      await DesignOrder.update({ assignedDesignerId: null }, { where: { assignedDesignerId: userId } }).catch(err => console.error('Error nullifying design designer:', err.message));
-      await DesignOrder.update({ submittedBy: null }, { where: { submittedBy: userId } }).catch(err => console.error('Error nullifying design submitter:', err.message));
-    }
-    if (AuditLog) {
-      await AuditLog.update({ userId: null }, { where: { userId } }).catch(err => console.error('Error nullifying audit logs:', err.message));
-    }
-
-    // 3. Now safely delete the user
-    await user.destroy();
+    await sequelize.transaction(async (t) => {
+      await User.update({ managerId: null }, { where: { managerId: userId }, transaction: t });
+      if (Department) {
+        await Department.update({ headId: null }, { where: { headId: userId }, transaction: t });
+      }
+      if (AttendanceRegularization) {
+        await AttendanceRegularization.destroy({ where: { userId }, transaction: t });
+        await AttendanceRegularization.update({ reviewedBy: null }, { where: { reviewedBy: userId }, transaction: t });
+      }
+      if (Attendance) {
+        await Attendance.destroy({ where: { userId }, transaction: t });
+      }
+      if (LeaveRequest) {
+        await LeaveRequest.destroy({ where: { userId }, transaction: t });
+        await LeaveRequest.update({ approvedBy: null }, { where: { approvedBy: userId }, transaction: t });
+      }
+      if (ChatMessage) {
+        await ChatMessage.destroy({
+          where: { [Op.or]: [{ senderId: userId }, { receiverId: userId }] },
+          transaction: t
+        });
+      }
+      if (Lead) {
+        await Lead.update({ assignedTo: null }, { where: { assignedTo: userId }, transaction: t });
+      }
+      if (DesignOrder) {
+        await DesignOrder.update({ assignedDesignerId: null }, { where: { assignedDesignerId: userId }, transaction: t });
+        await DesignOrder.update({ submittedBy: null }, { where: { submittedBy: userId }, transaction: t });
+      }
+      if (AuditLog) {
+        await AuditLog.update({ userId: null }, { where: { userId }, transaction: t });
+      }
+      if (SalaryIncrement) {
+        await SalaryIncrement.destroy({ where: { userId }, transaction: t });
+      }
+      await user.destroy({ transaction: t });
+    });
 
     const { logAction } = require('../utils/auditLogger');
     await logAction(req, 'DELETE', 'uam', userId, user.name, `Deleted user ${user.name} (${user.email})`);
@@ -383,6 +460,96 @@ router.delete('/users/:id', checkPermission('uam', 'users-list', 'canDelete'), a
   } catch (error) {
     console.error('User delete failed:', error);
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
+  }
+});
+
+// GET /api/uam/users/:id/increments
+router.get('/users/:id/increments', checkPermission('uam', 'users-list', 'canView'), async (req, res) => {
+  try {
+    const user = await User.findByPk(req.params.id, { attributes: ['id', 'organizationId', 'companyId', 'companyIds', 'baseSalary'] });
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || user.organizationId !== req.user.organizationId)) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+    const increments = await SalaryIncrement.findAll({
+      where: { userId: user.id },
+      order: [['effectiveFrom', 'ASC'], ['createdAt', 'ASC']]
+    });
+    res.json({ success: true, baseSalary: user.baseSalary, increments });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error fetching increments', error: error.message });
+  }
+});
+
+// POST /api/uam/users/:id/increments
+router.post('/users/:id/increments', checkPermission('uam', 'users-list', 'canEdit'), async (req, res) => {
+  try {
+    const user = await User.findByPk(req.params.id);
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+    if (user.isSuperAdmin) return res.status(403).json({ success: false, message: 'Cannot edit Super Admin' });
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || user.organizationId !== req.user.organizationId)) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+    if (!req.user.isSuperAdmin && req.user.role?.level === 'company_admin' && req.user.companyId) {
+      const userComps = Array.isArray(user.companyIds) && user.companyIds.length > 0 ? user.companyIds : (user.companyId ? [user.companyId] : []);
+      if (!userComps.includes(req.user.companyId)) {
+        return res.status(403).json({ success: false, message: 'Access denied: User belongs to another company' });
+      }
+    }
+
+    const { newSalary, effectiveFrom, reason } = req.body;
+    const parsedNew = parseFloat(newSalary);
+    if (!Number.isFinite(parsedNew) || parsedNew < 0) {
+      return res.status(400).json({ success: false, message: 'Valid non-negative newSalary is required' });
+    }
+    const cleanDate = effectiveFrom ? String(effectiveFrom).trim().slice(0, 10) : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+      return res.status(400).json({ success: false, message: 'Valid effectiveFrom (YYYY-MM-DD) is required' });
+    }
+
+    const latestPrior = await SalaryIncrement.findOne({
+      where: { userId: user.id, effectiveFrom: { [Op.lte]: cleanDate } },
+      order: [['effectiveFrom', 'DESC'], ['createdAt', 'DESC']]
+    });
+    const previousSalary = latestPrior ? parseFloat(latestPrior.newSalary) : (parseFloat(user.baseSalary) || 0);
+
+    const increment = await SalaryIncrement.create({
+      userId: user.id,
+      organizationId: user.organizationId || null,
+      previousSalary,
+      newSalary: parsedNew,
+      effectiveFrom: cleanDate,
+      reason: reason ? String(reason).trim() : null,
+      createdById: req.user.id
+    });
+
+    const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    if (cleanDate <= todayStr) {
+      await user.update({ baseSalary: parsedNew });
+    }
+
+    const { logAction } = require('../utils/auditLogger');
+    await logAction(req, 'UPDATE', 'uam', user.id, user.name, `Scheduled salary increment ₹${previousSalary} -> ₹${parsedNew} effective ${cleanDate}`);
+
+    res.status(201).json({ success: true, message: 'Salary increment saved', increment });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error saving increment', error: error.message });
+  }
+});
+
+// DELETE /api/uam/users/:id/increments/:incId
+router.delete('/users/:id/increments/:incId', checkPermission('uam', 'users-list', 'canEdit'), async (req, res) => {
+  try {
+    const user = await User.findByPk(req.params.id, { attributes: ['id', 'organizationId'] });
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || user.organizationId !== req.user.organizationId)) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+    const deleted = await SalaryIncrement.destroy({ where: { id: req.params.incId, userId: user.id } });
+    if (!deleted) return res.status(404).json({ success: false, message: 'Increment record not found' });
+    res.json({ success: true, message: 'Increment deleted' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error deleting increment', error: error.message });
   }
 });
 

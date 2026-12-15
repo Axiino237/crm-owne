@@ -1,10 +1,12 @@
 const express = require('express');
 const router = express.Router();
 const { Op } = require('sequelize');
-const { User, Role, Department, Organization, Company, Attendance, LeaveRequest, Holiday, Permission } = require('../models');
+const { User, Role, Department, Organization, Company, Attendance, LeaveRequest, Holiday, Permission, SalaryIncrement } = require('../models');
 const { protect } = require('../middleware/auth');
 const { getDeptHeadScope } = require('../utils/departmentScope');
 const { calculateMonthlyPayroll } = require('../utils/payrollCalculator');
+const { resolveHrPolicy } = require('../utils/hrPolicyResolver');
+const { resolveEffectiveBaseSalary } = require('../utils/salaryResolver');
 
 router.use(protect);
 
@@ -55,7 +57,10 @@ router.get('/', async (req, res) => {
     const endDate = `${year}-${String(month).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
 
     const where = { isActive: true };
-    const orgId = isSuper ? (req.query.organizationId || null) : (req.user.organizationId || null);
+    if (!isSuper && !req.user.organizationId) {
+      return res.status(403).json({ success: false, message: 'Organization context required' });
+    }
+    const orgId = isSuper ? (req.query.organizationId || null) : req.user.organizationId;
     if (orgId) where.organizationId = orgId;
 
     // Multi-company isolation & header company filter
@@ -64,7 +69,10 @@ router.get('/', async (req, res) => {
       ? req.user.companyIds
       : (req.user.companyId ? [req.user.companyId] : []);
 
-    if (!isSuper && userRole !== 'org_admin' && allowedCompanies.length > 0) {
+    if (!isSuper && userRole !== 'org_admin') {
+      if (allowedCompanies.length === 0) {
+        return res.json({ success: true, month, year, scopeType, payslips: [] });
+      }
       companyConditions.push({
         [Op.or]: [
           { companyId: { [Op.in]: allowedCompanies } },
@@ -75,6 +83,9 @@ router.get('/', async (req, res) => {
 
     const requestedCompanyId = req.query.companyId && req.query.companyId !== 'all' ? req.query.companyId : null;
     if (requestedCompanyId) {
+      if (!isSuper && userRole !== 'org_admin' && !allowedCompanies.includes(requestedCompanyId)) {
+        return res.status(403).json({ success: false, message: 'Access denied to requested company' });
+      }
       companyConditions.push({
         [Op.or]: [
           { companyId: requestedCompanyId },
@@ -93,7 +104,7 @@ router.get('/', async (req, res) => {
       const teamOrConditions = [{ id: req.user.id }, { managerId: req.user.id }];
       if (deptScope.managedDeptIds.length > 0) {
         teamOrConditions.push({ departmentId: { [Op.in]: deptScope.managedDeptIds } });
-      } else if (req.user.departmentId) {
+      } else if ((deptScope.isDeptHead || userRole === 'dept_manager') && req.user.departmentId) {
         teamOrConditions.push({ departmentId: req.user.departmentId });
       }
       where[Op.and] = [...(where[Op.and] || []), { [Op.or]: teamOrConditions }];
@@ -112,8 +123,8 @@ router.get('/', async (req, res) => {
       include: [
         { model: Role, as: 'role', attributes: ['id', 'name', 'level'] },
         { model: Department, as: 'department', attributes: ['id', 'name'] },
-        { model: Organization, as: 'organization', attributes: ['id', 'name', 'code'] },
-        { model: Company, as: 'company', attributes: ['id', 'name', 'code', 'email', 'phone', 'address', 'logo'] }
+        { model: Organization, as: 'organization', attributes: ['id', 'name', 'code', 'hrPolicy'] },
+        { model: Company, as: 'company', attributes: ['id', 'name', 'code', 'email', 'phone', 'address', 'logo', 'hrPolicy'] }
       ],
       order: [['name', 'ASC']]
     });
@@ -121,6 +132,7 @@ router.get('/', async (req, res) => {
     const userIds = users.map(u => u.id);
     let attendanceLogs = [];
     let approvedLeaves = [];
+    let salaryIncrements = [];
 
     if (userIds.length > 0) {
       attendanceLogs = await Attendance.findAll({
@@ -142,26 +154,50 @@ router.get('/', async (req, res) => {
         },
         attributes: ['id', 'userId', 'startDate', 'endDate', 'leaveDuration', 'leaveType', 'isLossOfPay']
       });
+
+      salaryIncrements = await SalaryIncrement.findAll({
+        where: { userId: { [Op.in]: userIds } },
+        order: [['effectiveFrom', 'ASC'], ['createdAt', 'ASC']]
+      });
     }
 
     const holidayWhere = { date: { [Op.between]: [startDate, endDate] } };
     if (orgId) holidayWhere[Op.or] = [{ organizationId: orgId }, { organizationId: null }];
-    const holidayRows = await Holiday.findAll({ where: holidayWhere, attributes: ['date'], raw: true });
-    const holidayDates = holidayRows.map(h => h.date);
+    if (requestedCompanyId) {
+      holidayWhere[Op.and] = [
+        ...(holidayWhere[Op.and] || []),
+        { [Op.or]: [{ companyId: requestedCompanyId }, { companyId: null }] }
+      ];
+    }
+    const holidayRows = await Holiday.findAll({ where: holidayWhere, attributes: ['date', 'companyId'], raw: true });
 
     const payslips = users.map(u => {
       const empLogs = attendanceLogs.filter(l => l.userId === u.id);
       const empLeaves = approvedLeaves.filter(l => l.userId === u.id);
+      const empIncrements = salaryIncrements.filter(inc => inc.userId === u.id);
+      const effectiveBaseSalary = resolveEffectiveBaseSalary({
+        fallbackSalary: u.baseSalary,
+        increments: empIncrements,
+        year,
+        month
+      });
+      const empHolidayDates = holidayRows
+        .filter(h => !h.companyId || h.companyId === u.companyId)
+        .map(h => h.date);
       const payroll = calculateMonthlyPayroll({
-        baseSalary: u.baseSalary,
+        baseSalary: effectiveBaseSalary,
         monthlyQuota: u.monthlyLeaveQuota,
         attendanceRequired: u.attendanceRequired,
         year,
         month,
         attendanceLogs: empLogs,
         approvedLeaves: empLeaves,
-        holidayDates,
-        userCreatedAt: u.joiningDate || u.createdAt
+        holidayDates: empHolidayDates,
+        userCreatedAt: u.joiningDate || u.createdAt,
+        hrPolicy: resolveHrPolicy({
+          companyPolicy: u.company?.hrPolicy || null,
+          orgPolicy: u.organization?.hrPolicy || null
+        })
       });
 
       return {

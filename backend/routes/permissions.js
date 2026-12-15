@@ -45,7 +45,7 @@ const MODULE_SCREENS = {
   permissions: ['permissions-list', 'permission-edit'],
   organizations: ['organizations-list', 'organization-create', 'organization-edit'],
   companies: ['companies-list', 'company-create', 'company-edit'],
-  departments: ['departments-list', 'department-create', 'department-edit'],
+  departments: ['departments-list', 'department-create', 'department-edit', 'hierarchy-studio', 'team-monitor'],
   leads: ['leads-list', 'leads-all', 'leads-company-switch', 'lead-fields', 'lead-create', 'lead-edit', 'lead-delete', 'lead-edit-upload-date'],
   quotations: ['quotations-list', 'quotation-create', 'quotation-export'],
   performance: ['performance-view', 'performance-team', 'performance-all-departments', 'leaderboard-view'],
@@ -97,6 +97,9 @@ router.get('/role/:roleId', checkPermission('permissions', 'permissions-list', '
   try {
     const role = await Role.findByPk(req.params.roleId);
     if (!role) return res.status(404).json({ success: false, message: 'Role not found' });
+    if (!req.user.isSuperAdmin && role.organizationId && role.organizationId !== req.user.organizationId) {
+      return res.status(403).json({ success: false, message: 'Access denied: Role belongs to another organization' });
+    }
 
     const permissions = await Permission.findAll({ where: { roleId: req.params.roleId } });
 
@@ -130,9 +133,32 @@ router.put('/role/:roleId', adminOnly, checkPermission('permissions', 'permissio
 
     const role = await Role.findByPk(req.params.roleId);
     if (!role) return res.status(404).json({ success: false, message: 'Role not found' });
+    if (!req.user.isSuperAdmin) {
+      if (!role.organizationId || role.organizationId !== req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Access denied: Cannot modify system or cross-organization role permissions' });
+      }
+      if (role.level === 'super_admin') {
+        return res.status(403).json({ success: false, message: 'Access denied: Cannot modify Super Admin permissions' });
+      }
+      if (req.user.role?.level === 'company_admin' && role.level === 'org_admin') {
+        return res.status(403).json({ success: false, message: 'Access denied: Company Admin cannot modify Organization Admin permissions' });
+      }
+    }
+
+    const { MODULE_SCREENS } = require('../utils/moduleScreens');
+    const isCompanyAdmin = !req.user.isSuperAdmin && req.user.role?.level === 'company_admin';
 
     // Bulk upsert using transaction or simple map-promises for simplicity in Postgres
     for (const p of permissions) {
+      if (!p?.module || !p?.screen || !Array.isArray(MODULE_SCREENS[p.module]) || !MODULE_SCREENS[p.module].includes(p.screen)) {
+        continue;
+      }
+      if (!req.user.isSuperAdmin && (p.module === 'organizations' || p.screen === 'saas-tenants' || p.screen === 'audit-logs-list')) {
+        continue;
+      }
+      if (isCompanyAdmin && (String(p.screen).endsWith('-all') || p.screen === 'saas-billing')) {
+        continue;
+      }
       await Permission.upsert({
         roleId: req.params.roleId,
         module: p.module,

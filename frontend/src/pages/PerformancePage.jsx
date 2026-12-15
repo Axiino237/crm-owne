@@ -28,7 +28,7 @@ const MONTHS = [
 ];
 
 const PerformancePage = () => {
-  const { user, selectedCompanyId } = useAuth();
+  const { user, selectedCompanyId, getTerm } = useAuth();
   
   const [departments, setDepartments] = useState([]);
   const [members, setMembers] = useState([]);
@@ -495,9 +495,9 @@ const PerformancePage = () => {
                   <table className="table" style={{ width: '100%' }}>
                     <thead>
                       <tr>
-                        <th>{isDesignDept ? 'Designer Name' : 'Caller Name'}</th>
+                        <th>{isDesignDept ? getTerm('assigneeLabel', 'Specialist') : getTerm('opsOwnerLabel', 'Team Member')}</th>
                         <th>Role</th>
-                        <th style={{ textAlign: 'center' }}>{isDesignDept ? 'Designs' : 'Leads'}</th>
+                        <th style={{ textAlign: 'center' }}>{isDesignDept ? getTerm('opsLabel', 'Tasks') : 'Leads'}</th>
                         {!isDesignDept && <th style={{ textAlign: 'center' }}>Calls Made</th>}
                         <th style={{ textAlign: 'center' }}>{isDesignDept ? 'Completed' : 'Converted'}</th>
                         {!isDesignDept && <th style={{ textAlign: 'right' }}>Closed (₹)</th>}

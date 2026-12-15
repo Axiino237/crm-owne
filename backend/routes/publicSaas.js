@@ -115,11 +115,10 @@ router.post('/signup', async (req, res) => {
       await LeadStatus.create({
         companyId: company.id,
         organizationId: org.id,
-        value: st.value,
+        key: st.value,
         label: st.label,
-        color: st.color,
+        dot: st.color || '#38bdf8',
         sortOrder: i,
-        isSystem: st.value === 'new' || st.value === 'converted',
         isActive: true
       }, { transaction: t });
     }
@@ -134,7 +133,7 @@ router.post('/signup', async (req, res) => {
       isSystem: true
     }, { transaction: t });
 
-    const { MODULE_SCREENS } = require('./permissions');
+    const { MODULE_SCREENS } = require('../utils/moduleScreens');
     const permRows = [];
     for (const [mod, screens] of Object.entries(MODULE_SCREENS)) {
       if (mod === 'organizations') continue; // Platform Super Admin only

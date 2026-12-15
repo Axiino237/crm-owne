@@ -489,7 +489,8 @@ router.get('/', async (req, res) => {
       }
     }
 
-    const roles = await Role.findAll({ attributes: ['id', 'name', 'level'], order: [['name', 'ASC']] });
+    const roleWhere = isSuper ? {} : { organizationId: req.user.organizationId || '00000000-0000-0000-0000-000000000000' };
+    const roles = await Role.findAll({ where: roleWhere, attributes: ['id', 'name', 'level'], order: [['name', 'ASC']] });
     const userDeptName = departments.find(d => String(d.id) === String(req.user.departmentId))?.name || req.user.department?.name || '';
 
     res.json({
@@ -553,8 +554,14 @@ router.put('/:id', async (req, res) => {
       return res.status(404).json({ success: false, message: 'Employee not found' });
     }
 
-    if (!isSuper && employee.organizationId !== req.user.organizationId) {
+    if (!isSuper && (!req.user.organizationId || employee.organizationId !== req.user.organizationId)) {
       return res.status(403).json({ success: false, message: 'Access denied: Cannot edit employee from another organization' });
+    }
+    if (!isSuper && isCompanyAdmin && req.user.companyId) {
+      const empComps = Array.isArray(employee.companyIds) && employee.companyIds.length > 0 ? employee.companyIds : (employee.companyId ? [employee.companyId] : []);
+      if (!empComps.includes(req.user.companyId)) {
+        return res.status(403).json({ success: false, message: 'Access denied: Employee belongs to another company' });
+      }
     }
 
     // If user only has department-level edit access, verify target employee belongs to their department
@@ -570,11 +577,11 @@ router.put('/:id', async (req, res) => {
 
     const { baseSalary, monthlyLeaveQuota, paidLeaves, casualLeaves, sickLeaves } = req.body;
     const updates = {};
-    if (baseSalary !== undefined) updates.baseSalary = parseFloat(baseSalary) || 0;
-    if (monthlyLeaveQuota !== undefined) updates.monthlyLeaveQuota = parseInt(monthlyLeaveQuota, 10) || 1;
-    if (paidLeaves !== undefined) updates.paidLeaves = parseInt(paidLeaves, 10) || 0;
-    if (casualLeaves !== undefined) updates.casualLeaves = parseInt(casualLeaves, 10) || 0;
-    if (sickLeaves !== undefined) updates.sickLeaves = parseInt(sickLeaves, 10) || 0;
+    if (baseSalary !== undefined) updates.baseSalary = Math.max(0, parseFloat(baseSalary) || 0);
+    if (monthlyLeaveQuota !== undefined) { const n = parseInt(monthlyLeaveQuota, 10); updates.monthlyLeaveQuota = Number.isFinite(n) ? Math.max(0, n) : 1; }
+    if (paidLeaves !== undefined) updates.paidLeaves = Math.max(0, parseInt(paidLeaves, 10) || 0);
+    if (casualLeaves !== undefined) updates.casualLeaves = Math.max(0, parseInt(casualLeaves, 10) || 0);
+    if (sickLeaves !== undefined) updates.sickLeaves = Math.max(0, parseInt(sickLeaves, 10) || 0);
 
     await employee.update(updates);
 

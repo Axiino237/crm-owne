@@ -27,6 +27,10 @@ const Organization = sequelize.define('Organization', {
     type: DataTypes.BOOLEAN,
     defaultValue: true
   },
+  hrPolicy: {
+    type: DataTypes.JSONB,
+    defaultValue: null
+  },
   createdById: {
     type: DataTypes.UUID,
     allowNull: true

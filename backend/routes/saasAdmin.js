@@ -50,7 +50,7 @@ router.get('/my-subscription', checkPermission('saas', 'saas-billing', 'canView'
   }
 });
 
-// @desc   Upgrade / Switch plan for current organization (requires saas-billing canEdit)
+// @desc   Upgrade / Switch plan for current organization (Super Admin or verified payment gateway)
 // @route  PUT /api/saas-admin/my-subscription
 router.put('/my-subscription', checkPermission('saas', 'saas-billing', 'canEdit'), async (req, res) => {
   try {
@@ -62,10 +62,19 @@ router.put('/my-subscription', checkPermission('saas', 'saas-billing', 'canEdit'
       return res.status(400).json({ success: false, message: 'Organization context required' });
     }
 
-    const { planId, billingCycle = 'yearly' } = req.body;
+    const { planId, billingCycle = 'yearly', gatewayPaymentId } = req.body;
     const plan = await Plan.findByPk(planId);
     if (!plan || !plan.isActive) {
       return res.status(404).json({ success: false, message: 'Selected plan not found' });
+    }
+
+    // Prevent ₹0 self-activation of paid plans without Super Admin override or verified payment gateway receipt
+    const price = billingCycle === 'yearly' ? parseFloat(plan.yearlyPrice || 0) : parseFloat(plan.monthlyPrice || 0);
+    if (!req.user.isSuperAdmin && price > 0 && !gatewayPaymentId) {
+      return res.status(402).json({
+        success: false,
+        message: 'Payment verification required to activate a paid plan. Please complete checkout or contact support.'
+      });
     }
 
     const now = new Date();
@@ -196,7 +205,11 @@ router.patch('/tenants/:orgId/subscription', superAdminOnly, checkPermission('sa
       });
     } else if (sub) {
       const updates = {};
-      if (planId) updates.planId = planId;
+      if (planId) {
+        const plan = await Plan.findByPk(planId);
+        if (!plan) return res.status(404).json({ success: false, message: 'Selected plan not found' });
+        updates.planId = planId;
+      }
       if (status) updates.status = status;
       if (billingCycle) updates.billingCycle = billingCycle;
       if (extendDays && Number(extendDays) > 0) {
@@ -216,6 +229,43 @@ router.patch('/tenants/:orgId/subscription', superAdminOnly, checkPermission('sa
     res.json({ success: true, message: 'Tenant subscription updated', subscription: updated });
   } catch (err) {
     res.status(500).json({ success: false, message: 'Failed to update tenant subscription', error: err.message });
+  }
+});
+
+// @desc   Update a SaaS Plan's pricing, limits (-1 = Unlimited), and features (Super Admin only)
+// @route  PUT /api/saas-admin/plans/:id
+router.put('/plans/:id', superAdminOnly, checkPermission('saas', 'saas-tenants', 'canEdit'), async (req, res) => {
+  try {
+    const plan = await Plan.findByPk(req.params.id);
+    if (!plan) return res.status(404).json({ success: false, message: 'Plan not found' });
+
+    const { name, tagline, monthlyPrice, yearlyPrice, maxCompanies, maxUsers, maxLeads, features, isActive } = req.body;
+    const updates = {};
+    if (name !== undefined && String(name).trim()) updates.name = String(name).trim();
+    if (tagline !== undefined) updates.tagline = String(tagline).trim();
+    if (monthlyPrice !== undefined) updates.monthlyPrice = Math.max(0, parseFloat(monthlyPrice) || 0);
+    if (yearlyPrice !== undefined) updates.yearlyPrice = Math.max(0, parseFloat(yearlyPrice) || 0);
+    if (maxCompanies !== undefined) {
+      const n = parseInt(maxCompanies, 10);
+      updates.maxCompanies = Number.isFinite(n) ? (n <= 0 ? -1 : n) : plan.maxCompanies;
+    }
+    if (maxUsers !== undefined) {
+      const n = parseInt(maxUsers, 10);
+      updates.maxUsers = Number.isFinite(n) ? (n <= 0 ? -1 : n) : plan.maxUsers;
+    }
+    if (maxLeads !== undefined) {
+      const n = parseInt(maxLeads, 10);
+      updates.maxLeads = Number.isFinite(n) ? (n <= 0 ? -1 : n) : plan.maxLeads;
+    }
+    if (Array.isArray(features)) {
+      updates.features = features.map(f => String(f).trim()).filter(Boolean);
+    }
+    if (isActive !== undefined) updates.isActive = Boolean(isActive);
+
+    await plan.update(updates);
+    res.json({ success: true, message: `${plan.name} plan updated successfully`, plan });
+  } catch (err) {
+    res.status(500).json({ success: false, message: 'Failed to update plan', error: err.message });
   }
 });
 

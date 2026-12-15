@@ -185,6 +185,9 @@ router.post('/server', adminOnly, async (req, res) => {
     if (!orgId) {
       return res.status(400).json({ success: false, message: 'User does not belong to an organization' });
     }
+    if (!req.user.isSuperAdmin && server.organizationId !== orgId) {
+      return res.status(403).json({ success: false, message: 'Access denied: Chat server belongs to another organization' });
+    }
 
     const server = await ChatServer.create({
       name,
@@ -206,10 +209,12 @@ router.put('/server/:id', adminOnly, async (req, res) => {
     if (!server) {
       return res.status(404).json({ success: false, message: 'Chat server not found' });
     }
-
     const orgId = await getOrgId(req);
     if (!orgId) {
       return res.status(400).json({ success: false, message: 'User does not belong to an organization' });
+    }
+    if (!req.user.isSuperAdmin && server.organizationId !== orgId) {
+      return res.status(403).json({ success: false, message: 'Access denied: Chat server belongs to another organization' });
     }
 
     // Update name if provided
@@ -244,6 +249,10 @@ router.delete('/server/:id', adminOnly, async (req, res) => {
     const server = await ChatServer.findByPk(req.params.id);
     if (!server) {
       return res.status(404).json({ success: false, message: 'Chat server not found' });
+    }
+    const orgId = await getOrgId(req);
+    if (!req.user.isSuperAdmin && (!orgId || server.organizationId !== orgId)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Chat server belongs to another organization' });
     }
 
     // Unlink all companies from this server
@@ -318,6 +327,9 @@ router.get('/messages', async (req, res) => {
     const orgId = await getOrgId(req);
     if (!orgId) {
       return res.status(400).json({ success: false, message: 'User does not belong to an organization' });
+    }
+    if (!req.user.isSuperAdmin && server.organizationId !== orgId) {
+      return res.status(403).json({ success: false, message: 'Access denied: Chat server belongs to another organization' });
     }
 
     const whereClause = { organizationId: orgId };
@@ -407,6 +419,9 @@ router.post('/message', async (req, res) => {
     if (!orgId) {
       return res.status(400).json({ success: false, message: 'User does not belong to an organization' });
     }
+    if (!req.user.isSuperAdmin && server.organizationId !== orgId) {
+      return res.status(403).json({ success: false, message: 'Access denied: Chat server belongs to another organization' });
+    }
 
     const data = {
       senderId: req.user.id,
@@ -415,14 +430,26 @@ router.post('/message', async (req, res) => {
     };
 
     if (receiverId) {
+      const targetUser = await User.findByPk(receiverId, { attributes: ['id', 'organizationId', 'isActive'] });
+      if (!targetUser || !targetUser.isActive || targetUser.organizationId !== orgId) {
+        return res.status(403).json({ success: false, message: 'Cannot message user outside your organization' });
+      }
       data.receiverId = receiverId;
       data.chatServerId = null;
       data.companyId = null;
     } else if (chatServerId) {
+      const srv = await ChatServer.findByPk(chatServerId, { attributes: ['id', 'organizationId'] });
+      if (!srv || srv.organizationId !== orgId) {
+        return res.status(403).json({ success: false, message: 'Access denied to chat server' });
+      }
       data.chatServerId = chatServerId;
       data.companyId = null;
       data.receiverId = null;
     } else if (companyId) {
+      const comp = await Company.findByPk(companyId, { attributes: ['id', 'organizationId'] });
+      if (!comp || comp.organizationId !== orgId) {
+        return res.status(403).json({ success: false, message: 'Access denied to company chat' });
+      }
       data.companyId = companyId;
       data.chatServerId = null;
       data.receiverId = null;

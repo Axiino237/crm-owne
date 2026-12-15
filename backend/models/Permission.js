@@ -30,7 +30,7 @@ const Permission = sequelize.define('Permission', {
       'permissions-list', 'permission-edit',
       'organizations-list', 'organization-create', 'organization-edit',
       'companies-list', 'company-create', 'company-edit',
-      'departments-list', 'department-create', 'department-edit',
+      'departments-list', 'department-create', 'department-edit', 'hierarchy-studio', 'team-monitor',
       'leads-list', 'leads-all', 'leads-company-switch', 'lead-fields', 'lead-create', 'lead-edit', 'lead-delete', 'lead-edit-upload-date',
       'quotations-list', 'quotation-create', 'quotation-export',
       'performance-view', 'performance-team', 'performance-all-departments', 'leaderboard-view',

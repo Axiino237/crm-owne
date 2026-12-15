@@ -24,7 +24,7 @@ const truncate = (str, max = 10) => {
 };
 
 const ClosedSalesPage = () => {
-  const { hasPermission, user, selectedCompanyId, isModuleEnabled } = useAuth();
+  const { hasPermission, user, selectedCompanyId, isModuleEnabled, getTerm } = useAuth();
   const isSuper = user?.isSuperAdmin || user?.role?.level === 'super_admin';
 
   const [leads, setLeads] = useState([]);
@@ -590,13 +590,13 @@ const ClosedSalesPage = () => {
                   <thead>
                     <tr>
                       <th onClick={() => handleSortToggle('companyName')} style={{ cursor: canUseSort ? 'pointer' : 'default', userSelect: 'none' }}>
-                        Company Name {getSortIndicator('companyName')}
+                        {getTerm('entityLabel', 'Client / Account')} {getSortIndicator('companyName')}
                       </th>
                       <th onClick={() => handleSortToggle('name')} style={{ cursor: canUseSort ? 'pointer' : 'default', userSelect: 'none' }}>
                         Contact Person {getSortIndicator('name')}
                       </th>
                       <th>Phone Number</th>
-                      <th>Expo Name</th>
+                      <th>{getTerm('sourceLabel', 'Source / Project')}</th>
                       {canViewColBaseValue && (
                         <th onClick={() => handleSortToggle('value')} style={{ textAlign: 'right', cursor: canUseSort ? 'pointer' : 'default', userSelect: 'none' }}>
                           Base Value {getSortIndicator('value')}
@@ -624,7 +624,7 @@ const ClosedSalesPage = () => {
                           Project Expenses {getSortIndicator('vendorPaidAmount')}
                         </th>
                       )}
-                      <th>Caller</th>
+                      <th>{getTerm('opsOwnerLabel', 'Sales Owner')}</th>
                       <th style={{ textAlign: 'center' }}>Actions</th>
                     </tr>
                   </thead>

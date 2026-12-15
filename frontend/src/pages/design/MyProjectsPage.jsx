@@ -586,7 +586,7 @@ const CompleteModelModal = ({ order, onClose, onCompleted }) => {
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 const MyProjectsPage = () => {
-  const { hasPermission, selectedCompanyId } = useAuth();
+  const { hasPermission, selectedCompanyId, getTerm } = useAuth();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [viewOrder, setViewOrder] = useState(null);
@@ -711,9 +711,9 @@ const MyProjectsPage = () => {
             <table className="table table-sticky-actions">
               <thead>
                 <tr>
-                  <th>Company</th>
-                  <th>Exhibition</th>
-                  <th>Stall Info</th>
+                  <th>{getTerm('entityLabel', 'Client / Account')}</th>
+                  <th>{getTerm('sourceLabel', 'Project / Source')}</th>
+                  <th>{getTerm('opsSpecsLabel', 'Specifications')}</th>
                   <th>Lead</th>
                   <th>Submitted By</th>
                   <th>Date</th>

@@ -14,7 +14,6 @@ const Role = sequelize.define('Role', {
   code: {
     type: DataTypes.STRING,
     allowNull: false,
-    unique: true,
     set(val) { this.setDataValue('code', val?.toUpperCase()); }
   },
   description: DataTypes.TEXT,

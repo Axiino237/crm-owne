@@ -7,6 +7,17 @@ const { checkPermission } = require('../middleware/permission');
 
 router.use(protect);
 
+const canAccessCompany = (req, company) => {
+  if (!company) return false;
+  if (req.user.isSuperAdmin) return true;
+  if (!req.user.organizationId || company.organizationId !== req.user.organizationId) return false;
+  if (req.user.role?.level === 'org_admin') return true;
+  const allowed = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+    ? req.user.companyIds
+    : (req.user.companyId ? [req.user.companyId] : []);
+  return allowed.includes(company.id);
+};
+
 // @desc    Get all companies
 // @route   GET /api/companies
 router.get('/', checkPermission('companies', 'companies-list', 'canView'), async (req, res) => {
@@ -77,8 +88,7 @@ router.get('/all', async (req, res) => {
 
     const isDirectorOrSuper = req.user.isSuperAdmin ||
       req.user.role?.level === 'super_admin' ||
-      req.user.role?.level === 'org_admin' ||
-      (req.user.role?.name && req.user.role.name.toLowerCase().includes('director'));
+      req.user.role?.level === 'org_admin';
 
     if (!isDirectorOrSuper) {
       const allowedIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
@@ -95,7 +105,7 @@ router.get('/all', async (req, res) => {
 
     const companies = await Company.findAll({
       where,
-      attributes: ['id', 'name', 'code', 'organizationId', 'leadFields', 'leadStatuses', 'enabledModules'],
+      attributes: ['id', 'name', 'code', 'organizationId', 'leadFields', 'leadStatuses', 'enabledModules', 'industryType', 'terminology', 'hrPolicy'],
       include: [{
         model: LeadStatus,
         as: 'statuses',
@@ -126,6 +136,9 @@ router.get('/:id/lead-statuses', async (req, res) => {
       attributes: ['id', 'name', 'code', 'organizationId']
     });
     if (!company) return res.status(404).json({ success: false, message: 'Company not found' });
+    if (!canAccessCompany(req, company)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Company belongs to another organization' });
+    }
     const statuses = await LeadStatus.findAll({
       where: { companyId: company.id, isActive: true },
       order: [['sortOrder', 'ASC'], ['createdAt', 'ASC']],
@@ -142,13 +155,19 @@ router.get('/:id/lead-statuses', async (req, res) => {
   }
 });
 
+// @desc    Get industry presets for company configuration
+// @route   GET /api/companies/presets
+router.get('/presets', async (req, res) => {
+  const { INDUSTRY_PRESETS } = require('../utils/industryPresets');
+  res.json({ success: true, presets: INDUSTRY_PRESETS });
+});
+
 // @desc    Update lead statuses configuration for a company (syncs crm_lead_statuses master table)
 // @route   PUT /api/companies/:id/lead-statuses
 router.put('/:id/lead-statuses', async (req, res) => {
   try {
     const isSuperOrAdmin = req.user.isSuperAdmin ||
-      ['super_admin', 'org_admin', 'company_admin', 'admin'].includes(req.user.role?.level) ||
-      (req.user.role?.name && (req.user.role.name.toLowerCase().includes('director') || req.user.role.name.toLowerCase().includes('admin')));
+      ['super_admin', 'org_admin', 'company_admin'].includes(req.user.role?.level);
 
     const { Permission } = require('../models');
     let hasLeadEditPerm = false;
@@ -165,6 +184,9 @@ router.put('/:id/lead-statuses', async (req, res) => {
 
     const company = await Company.findByPk(req.params.id);
     if (!company) return res.status(404).json({ success: false, message: 'Company not found' });
+    if (!canAccessCompany(req, company)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Company belongs to another organization' });
+    }
 
     const { leadStatuses } = req.body;
     if (!Array.isArray(leadStatuses)) {
@@ -199,23 +221,27 @@ router.put('/:id/lead-statuses', async (req, res) => {
     }
 
     // Sync into crm_lead_statuses master table strictly for this companyId
-    await LeadStatus.destroy({ where: { companyId: company.id } });
-    const createdRows = await LeadStatus.bulkCreate(
-      cleaned.map(s => ({
-        companyId: company.id,
-        organizationId: company.organizationId,
-        key: s.key,
-        label: s.label,
-        dot: s.dot,
-        cls: s.cls,
-        sortOrder: s.sortOrder,
-        isActive: true,
-        createdById: req.user.id
-      }))
-    );
-
-    company.leadStatuses = cleaned;
-    await company.save();
+    const { sequelize } = require('../config/db');
+    const createdRows = await sequelize.transaction(async (t) => {
+      await LeadStatus.destroy({ where: { companyId: company.id }, transaction: t });
+      const rows = await LeadStatus.bulkCreate(
+        cleaned.map(s => ({
+          companyId: company.id,
+          organizationId: company.organizationId,
+          key: s.key,
+          label: s.label,
+          dot: s.dot,
+          cls: s.cls,
+          sortOrder: s.sortOrder,
+          isActive: true,
+          createdById: req.user.id
+        })),
+        { transaction: t }
+      );
+      company.leadStatuses = cleaned;
+      await company.save({ transaction: t });
+      return rows;
+    });
 
     res.json({
       success: true,
@@ -235,6 +261,9 @@ router.get('/:id/lead-fields', async (req, res) => {
       attributes: ['id', 'name', 'code', 'organizationId', 'leadFields']
     });
     if (!company) return res.status(404).json({ success: false, message: 'Company not found' });
+    if (!canAccessCompany(req, company)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Company belongs to another organization' });
+    }
     res.json({
       success: true,
       companyId: company.id,
@@ -252,8 +281,7 @@ router.put('/:id/lead-fields', async (req, res) => {
   try {
     const isSuperOrAdmin = req.user.isSuperAdmin ||
       req.user.role?.level === 'super_admin' ||
-      req.user.role?.level === 'org_admin' ||
-      (req.user.role?.name && req.user.role.name.toLowerCase().includes('director'));
+      req.user.role?.level === 'org_admin';
 
     const { Permission } = require('../models');
     let hasLeadFieldsPerm = false;
@@ -261,7 +289,7 @@ router.put('/:id/lead-fields', async (req, res) => {
       const p = await Permission.findOne({
         where: { roleId: req.user.roleId, module: 'leads', screen: 'lead-fields' }
       });
-      if (p && (p.canEdit || p.canCreate || p.canView)) hasLeadFieldsPerm = true;
+      if (p && (p.canEdit || p.canCreate)) hasLeadFieldsPerm = true;
     }
 
     if (!isSuperOrAdmin && !hasLeadFieldsPerm) {
@@ -270,6 +298,9 @@ router.put('/:id/lead-fields', async (req, res) => {
 
     const company = await Company.findByPk(req.params.id);
     if (!company) return res.status(404).json({ success: false, message: 'Company not found' });
+    if (!canAccessCompany(req, company)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Company belongs to another organization' });
+    }
 
     let { leadFields } = req.body;
     if (typeof leadFields === 'string') {
@@ -316,6 +347,9 @@ router.get('/:id', checkPermission('companies', 'companies-list', 'canView'), as
       include: [{ model: Organization, as: 'organization', attributes: ['id', 'name', 'code'] }]
     });
     if (!company) return res.status(404).json({ success: false, message: 'Company not found' });
+    if (!canAccessCompany(req, company)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Company belongs to another organization' });
+    }
     res.json({ success: true, company });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
@@ -326,13 +360,17 @@ router.get('/:id', checkPermission('companies', 'companies-list', 'canView'), as
 // @route   POST /api/companies
 router.post('/', adminOnly, checkPermission('companies', 'companies-list', 'canCreate'), async (req, res) => {
   try {
-    const { name, code, organizationId, description, address, phone, email, website, enabledModules, industryType, terminology } = req.body;
-    if (!name || !organizationId) {
+    if (!req.user.isSuperAdmin && !['super_admin', 'org_admin'].includes(req.user.role?.level)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Only Organization Admin or Super Admin can create companies' });
+    }
+    const { name, code, organizationId, description, address, phone, email, website, enabledModules, industryType, terminology, hrPolicy } = req.body;
+    const targetOrgId = req.user.isSuperAdmin ? organizationId : req.user.organizationId;
+    if (!name || !targetOrgId) {
       return res.status(400).json({ success: false, message: 'Name and organization are required' });
     }
 
     const { checkPlanQuota } = require('../utils/subscriptionGuard');
-    const quota = await checkPlanQuota(organizationId, 'companies');
+    const quota = await checkPlanQuota(targetOrgId, 'companies');
     if (!quota.allowed) {
       return res.status(quota.statusCode || 403).json({ success: false, message: quota.message });
     }
@@ -343,11 +381,12 @@ router.post('/', adminOnly, checkPermission('companies', 'companies-list', 'canC
     const company = await Company.create({
       name,
       code: code ? code.toUpperCase() : undefined,
-      organizationId,
+      organizationId: targetOrgId,
       description, address, phone, email, website,
       industryType: industryType || 'general',
       terminology: terminology || preset.terminology,
       enabledModules: enabledModules || preset.enabledModules,
+      hrPolicy: hrPolicy || null,
       createdById: req.user.id
     });
 
@@ -370,8 +409,19 @@ router.put('/:id', adminOnly, checkPermission('companies', 'companies-list', 'ca
   try {
     const company = await Company.findByPk(req.params.id);
     if (!company) return res.status(404).json({ success: false, message: 'Company not found' });
+    if (!canAccessCompany(req, company)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Company belongs to another organization' });
+    }
 
-    await company.update(req.body);
+    const isOrgOrSuper = req.user.isSuperAdmin || ['super_admin', 'org_admin'].includes(req.user.role?.level);
+    const allowedFields = isOrgOrSuper
+      ? ['name', 'code', 'description', 'address', 'phone', 'email', 'website', 'isActive', 'enabledModules', 'industryType', 'terminology', 'leadFields', 'hrPolicy']
+      : ['name', 'description', 'address', 'phone', 'email', 'website'];
+    const updates = {};
+    allowedFields.forEach(f => {
+      if (req.body[f] !== undefined) updates[f] = req.body[f];
+    });
+    await company.update(updates);
 
     const updated = await Company.findByPk(company.id, {
       include: [{ model: Organization, as: 'organization', attributes: ['id', 'name', 'code'] }]
@@ -390,6 +440,9 @@ router.get('/:id/dependencies', adminOnly, async (req, res) => {
     const { Department, User } = require('../models');
     const company = await Company.findByPk(req.params.id);
     if (!company) return res.status(404).json({ success: false, message: 'Company not found' });
+    if (!canAccessCompany(req, company)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Company belongs to another organization' });
+    }
 
     const departments = await Department.findAll({
       where: { companyId: req.params.id },
@@ -397,7 +450,12 @@ router.get('/:id/dependencies', adminOnly, async (req, res) => {
     });
 
     const users = await User.findAll({
-      where: { companyId: req.params.id },
+      where: {
+        [Op.or]: [
+          { companyId: req.params.id },
+          { companyIds: { [Op.contains]: [req.params.id] } }
+        ]
+      },
       attributes: ['id', 'name', 'email']
     });
 
@@ -450,6 +508,10 @@ router.delete('/:id', adminOnly, checkPermission('companies', 'companies-list', 
       await t.rollback();
       return res.status(404).json({ success: false, message: 'Company not found' });
     }
+    if (!canAccessCompany(req, company)) {
+      await t.rollback();
+      return res.status(403).json({ success: false, message: 'Access denied: Company belongs to another organization' });
+    }
 
     const departments = await Department.findAll({ where: { companyId: req.params.id }, attributes: ['id', 'name', 'code'], transaction: t });
     if (departments.length > 0) {
@@ -463,7 +525,16 @@ router.delete('/:id', adminOnly, checkPermission('companies', 'companies-list', 
       });
     }
 
-    const users = await User.findAll({ where: { companyId: req.params.id }, attributes: ['id', 'name', 'email'], transaction: t });
+    const users = await User.findAll({
+      where: {
+        [Op.or]: [
+          { companyId: req.params.id },
+          { companyIds: { [Op.contains]: [req.params.id] } }
+        ]
+      },
+      attributes: ['id', 'name', 'email'],
+      transaction: t
+    });
     if (users.length > 0) {
       await t.rollback();
       const userNames = users.map(u => u.name).join(', ');

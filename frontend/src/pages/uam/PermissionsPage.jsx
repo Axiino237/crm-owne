@@ -84,6 +84,8 @@ const SCREEN_LABELS = {
   'attendance-holidays': 'Holidays Configuration',
   'saas-billing': '💳 SaaS Plan & Billing (View & Upgrade)',
   'saas-tenants': '🌐 Platform SaaS Tenants & MRR (Super Admin)',
+  'hierarchy-studio': '🌳 Hierarchy Studio (Org & Dept Tree)',
+  'team-monitor': '👥 Team Monitor (Live Team Tracking)',
   'performance-team': 'Team Performance View (Show Department Team)',
   'performance-all-departments': 'Switch All Departments (Department Dropdown)',
   'leaderboard-view': '🏆 Sales Leaderboard (Access & View)',
@@ -158,6 +160,8 @@ const SCREEN_DESCRIPTIONS = {
   'attendance-holidays': 'User can configure and manage public and company holidays',
   'saas-billing': 'Organization Admin can view subscription usage, trial status, and upgrade SaaS plans',
   'saas-tenants': 'Platform Super Admin can view all tenant organizations, MRR, and manage subscriptions',
+  'hierarchy-studio': 'Allow role to view and manage visual reporting hierarchy tree in Hierarchy Studio',
+  'team-monitor': 'Allow role to access Team Monitor screen for live team status and tracking',
   'performance-team': 'User can view entire department team metrics instead of only personal performance',
   'performance-all-departments': 'User can access and switch between all departments in the Performance dropdown'
 };

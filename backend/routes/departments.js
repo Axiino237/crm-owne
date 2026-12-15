@@ -137,6 +137,17 @@ router.get('/:id', checkPermission('departments', 'departments-list', 'canView')
       ]
     });
     if (!dept) return res.status(404).json({ success: false, message: 'Department not found' });
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId || dept.organizationId !== req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Access denied: Department belongs to another organization' });
+      }
+      if (req.user.role?.level !== 'org_admin') {
+        const allowed = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0 ? req.user.companyIds : (req.user.companyId ? [req.user.companyId] : []);
+        if (dept.companyId && !allowed.includes(dept.companyId)) {
+          return res.status(403).json({ success: false, message: 'Access denied: Department belongs to another company' });
+        }
+      }
+    }
     const enriched = await enrichDepartmentLayers(dept);
     res.json({ success: true, department: enriched });
   } catch (error) {
@@ -149,8 +160,19 @@ router.get('/:id', checkPermission('departments', 'departments-list', 'canView')
 router.post('/', adminOnly, checkPermission('departments', 'departments-list', 'canCreate'), async (req, res) => {
   try {
     const { name, code, companyId, organizationId, description, headId, hierarchyLayers } = req.body;
-    if (!name || !companyId || !organizationId) {
+    const targetOrgId = req.user.isSuperAdmin ? organizationId : req.user.organizationId;
+    if (!name || !companyId || !targetOrgId) {
       return res.status(400).json({ success: false, message: 'Name, company and organization are required' });
+    }
+    const comp = await Company.findByPk(companyId, { attributes: ['id', 'organizationId'] });
+    if (!comp || comp.organizationId !== targetOrgId) {
+      return res.status(403).json({ success: false, message: 'Invalid company for this organization' });
+    }
+    if (!req.user.isSuperAdmin && req.user.role?.level !== 'org_admin') {
+      const allowed = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0 ? req.user.companyIds : (req.user.companyId ? [req.user.companyId] : []);
+      if (!allowed.includes(companyId)) {
+        return res.status(403).json({ success: false, message: 'Access denied to selected company' });
+      }
     }
 
     const layers = Array.isArray(hierarchyLayers) ? hierarchyLayers : [];
@@ -159,7 +181,7 @@ router.post('/', adminOnly, checkPermission('departments', 'departments-list', '
     const dept = await Department.create({
       name, 
       code: code ? code.toUpperCase() : undefined, 
-      companyId, organizationId,
+      companyId, organizationId: targetOrgId,
       description, 
       headId: primaryHeadId,
       hierarchyLayers: layers,
@@ -189,9 +211,24 @@ router.put('/:id', adminOnly, checkPermission('departments', 'departments-list',
   try {
     const dept = await Department.findByPk(req.params.id);
     if (!dept) return res.status(404).json({ success: false, message: 'Department not found' });
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId || dept.organizationId !== req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Access denied: Department belongs to another organization' });
+      }
+      if (req.user.role?.level !== 'org_admin') {
+        const allowed = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0 ? req.user.companyIds : (req.user.companyId ? [req.user.companyId] : []);
+        if (dept.companyId && !allowed.includes(dept.companyId)) {
+          return res.status(403).json({ success: false, message: 'Access denied: Department belongs to another company' });
+        }
+      }
+    }
 
-    const { headId, hierarchyLayers, ...rest } = req.body;
-    const updates = { ...rest };
+    const { headId, hierarchyLayers, name, code, description, isActive } = req.body;
+    const updates = {};
+    if (name !== undefined) updates.name = name;
+    if (code !== undefined) updates.code = code ? String(code).toUpperCase() : dept.code;
+    if (description !== undefined) updates.description = description;
+    if (isActive !== undefined) updates.isActive = Boolean(isActive);
     if (hierarchyLayers !== undefined) {
       const layers = Array.isArray(hierarchyLayers) ? hierarchyLayers : [];
       updates.hierarchyLayers = layers;
@@ -219,7 +256,7 @@ router.put('/:id', adminOnly, checkPermission('departments', 'departments-list',
 
 // @desc    Get team live monitoring data for department
 // @route   GET /api/departments/:id/team-monitor
-router.get('/:id/team-monitor', async (req, res) => {
+router.get('/:id/team-monitor', checkPermission('departments', ['team-monitor', 'departments-list'], 'canView'), async (req, res) => {
   try {
     const { id } = req.params;
     const dept = await Department.findByPk(id, {
@@ -229,6 +266,17 @@ router.get('/:id/team-monitor', async (req, res) => {
       ]
     });
     if (!dept) return res.status(404).json({ success: false, message: 'Department not found' });
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId || dept.organizationId !== req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Access denied: Department belongs to another organization' });
+      }
+      if (req.user.role?.level !== 'org_admin') {
+        const allowed = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0 ? req.user.companyIds : (req.user.companyId ? [req.user.companyId] : []);
+        if (dept.companyId && !allowed.includes(dept.companyId)) {
+          return res.status(403).json({ success: false, message: 'Access denied: Department belongs to another company' });
+        }
+      }
+    }
 
     const enrichedDept = await enrichDepartmentLayers(dept);
     const layers = enrichedDept.hierarchyLayers || [];
@@ -398,7 +446,7 @@ router.get('/:id/team-monitor', async (req, res) => {
 
 // @desc    Reassign a lead to another department member
 // @route   POST /api/departments/reassign-lead
-router.post('/reassign-lead', async (req, res) => {
+router.post('/reassign-lead', checkPermission('departments', ['team-monitor', 'departments-list'], 'canEdit'), async (req, res) => {
   try {
     const { leadId, newAssignedToUserId } = req.body;
     if (!leadId || !newAssignedToUserId) {
@@ -408,9 +456,15 @@ router.post('/reassign-lead', async (req, res) => {
     const { Lead } = require('../models');
     const lead = await Lead.findByPk(leadId);
     if (!lead) return res.status(404).json({ success: false, message: 'Lead not found' });
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || lead.organizationId !== req.user.organizationId)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Lead belongs to another organization' });
+    }
 
     const newUser = await User.findByPk(newAssignedToUserId);
     if (!newUser) return res.status(404).json({ success: false, message: 'Target user not found' });
+    if (lead.organizationId && newUser.organizationId !== lead.organizationId) {
+      return res.status(403).json({ success: false, message: 'Target user must belong to the same organization' });
+    }
 
     await lead.update({ assignedTo: newAssignedToUserId });
     res.json({ success: true, message: `Lead "${lead.name || 'Lead'}" reassigned to ${newUser.name} successfully!` });
@@ -426,6 +480,9 @@ router.get('/:id/dependencies', adminOnly, async (req, res) => {
     const { User } = require('../models');
     const dept = await Department.findByPk(req.params.id);
     if (!dept) return res.status(404).json({ success: false, message: 'Department not found' });
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || dept.organizationId !== req.user.organizationId)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Department belongs to another organization' });
+    }
 
     const users = await User.findAll({
       where: { departmentId: req.params.id },
@@ -471,6 +528,10 @@ router.delete('/:id', adminOnly, checkPermission('departments', 'departments-lis
       await t.rollback();
       return res.status(404).json({ success: false, message: 'Department not found' });
     }
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || dept.organizationId !== req.user.organizationId)) {
+      await t.rollback();
+      return res.status(403).json({ success: false, message: 'Access denied: Department belongs to another organization' });
+    }
 
     const users = await User.findAll({ where: { departmentId: req.params.id }, attributes: ['id', 'name', 'email'], transaction: t });
     if (users.length > 0) {
@@ -495,7 +556,7 @@ router.delete('/:id', adminOnly, checkPermission('departments', 'departments-lis
 
 // @desc    Get detailed hierarchy data for a department (for Hierarchy Studio)
 // @route   GET /api/departments/:id/hierarchy-details
-router.get('/:id/hierarchy-details', checkPermission('departments', 'departments-list', 'canView'), async (req, res) => {
+router.get('/:id/hierarchy-details', checkPermission('departments', ['hierarchy-studio', 'departments-list'], 'canView'), async (req, res) => {
   try {
     const { id } = req.params;
     const dept = await Department.findByPk(id, {
@@ -506,6 +567,9 @@ router.get('/:id/hierarchy-details', checkPermission('departments', 'departments
       ]
     });
     if (!dept) return res.status(404).json({ success: false, message: 'Department not found' });
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || dept.organizationId !== req.user.organizationId)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Department belongs to another organization' });
+    }
 
     // Fetch all company users who could belong to this department
     const companyUsers = await User.findAll({
@@ -569,7 +633,7 @@ router.get('/:id/hierarchy-details', checkPermission('departments', 'departments
 
 // @desc    Update hierarchy layers and direct manager reporting assignments
 // @route   PUT /api/departments/:id/hierarchy
-router.put('/:id/hierarchy', adminOnly, checkPermission('departments', 'departments-list', 'canEdit'), async (req, res) => {
+router.put('/:id/hierarchy', adminOnly, checkPermission('departments', ['hierarchy-studio', 'departments-list'], 'canEdit'), async (req, res) => {
   const { sequelize } = require('../config/db');
   const t = await sequelize.transaction();
   try {
@@ -580,6 +644,10 @@ router.put('/:id/hierarchy', adminOnly, checkPermission('departments', 'departme
     if (!dept) {
       await t.rollback();
       return res.status(404).json({ success: false, message: 'Department not found' });
+    }
+    if (!req.user.isSuperAdmin && (!req.user.organizationId || dept.organizationId !== req.user.organizationId)) {
+      await t.rollback();
+      return res.status(403).json({ success: false, message: 'Access denied: Department belongs to another organization' });
     }
 
     const layers = Array.isArray(hierarchyLayers) ? hierarchyLayers : [];

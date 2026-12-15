@@ -44,13 +44,18 @@ router.get('/', superAdminOnly, checkPermission('organizations', 'organizations-
   }
 });
 
-// @desc    Get all organizations (dropdown - for forms)
+// @desc    Get all organizations (dropdown - Super Admin sees all; tenant users see only their own org)
 // @route   GET /api/organizations/all
 router.get('/all', async (req, res) => {
   try {
+    const where = { isActive: true };
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId) return res.json({ success: true, organizations: [] });
+      where.id = req.user.organizationId;
+    }
     const organizations = await Organization.findAll({
-      where: { isActive: true },
-      attributes: ['id', 'name', 'code'],
+      where,
+      attributes: ['id', 'name', 'code', 'hrPolicy'],
       order: [['name', 'ASC']]
     });
     res.json({ success: true, organizations });
@@ -75,7 +80,7 @@ router.get('/:id', superAdminOnly, checkPermission('organizations', 'organizatio
 // @route   POST /api/organizations
 router.post('/', superAdminOnly, checkPermission('organizations', 'organization-create', 'canCreate'), async (req, res) => {
   try {
-    const { name, code, description, address, phone, email, website } = req.body;
+    const { name, code, description, address, phone, email, website, hrPolicy } = req.body;
     if (!name) return res.status(400).json({ success: false, message: 'Name is required' });
 
     let finalCode = code?.toUpperCase();
@@ -88,6 +93,7 @@ router.post('/', superAdminOnly, checkPermission('organizations', 'organization-
       name, 
       code: finalCode || undefined, 
       description, address, phone, email, website,
+      hrPolicy: hrPolicy || null,
       createdById: req.user.id
     });
     res.status(201).json({ success: true, message: 'Organization created successfully', organization: org });

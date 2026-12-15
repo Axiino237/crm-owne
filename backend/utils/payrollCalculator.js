@@ -1,4 +1,9 @@
-const TIMEZONE = 'Asia/Kolkata';
+const {
+  TIMEZONE,
+  normalizeHrPolicy,
+  getISTDayOfWeek,
+  toTimeWithSeconds
+} = require('./hrPolicyResolver');
 
 /**
  * Calculate monthly payroll, attendance penalties, leave LOP, and net salary
@@ -28,38 +33,58 @@ function calculateMonthlyPayroll({
   approvedLeaves = [],
   holidayDates = [],
   userCreatedAt = null,
-  todayStr = getLocalDateStr()
+  todayStr = getLocalDateStr(),
+  hrPolicy = null
 }) {
-  const salary = parseFloat(baseSalary) || 0;
-  const quota = parseInt(monthlyQuota, 10) || 1;
+  const policy = normalizeHrPolicy(hrPolicy);
+  const weekOffSet = new Set(policy.weekOffDays);
+  const lateStartCutoff = toTimeWithSeconds(policy.lateStartTime, '09:30');
+  const criticalLateCutoff = toTimeWithSeconds(policy.criticalLateTime, '09:45');
+
+  const salary = Math.max(0, parseFloat(baseSalary) || 0);
+  const parsedQuota = parseInt(monthlyQuota, 10);
+  const quota = Number.isFinite(parsedQuota) ? Math.max(0, parsedQuota) : 1;
   const daysInMonth = new Date(year, month, 0).getDate();
   const perDaySalary = salary > 0 && daysInMonth > 0 ? (salary / daysInMonth) : 0;
 
   const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
   const endDate = `${year}-${String(month).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
+  const joinedStr = userCreatedAt ? getLocalDateStr(new Date(userCreatedAt)) : null;
+
+  // Joining-date pro-ration
+  let eligibleDays = daysInMonth;
+  if (joinedStr) {
+    if (joinedStr > endDate) {
+      eligibleDays = 0;
+    } else if (joinedStr > startDate) {
+      const joinDay = parseInt(joinedStr.slice(8, 10), 10) || 1;
+      eligibleDays = Math.max(0, daysInMonth - joinDay + 1);
+    }
+  }
+  const proratedBaseSalary = eligibleDays === daysInMonth
+    ? Math.round(salary)
+    : Math.round((salary / daysInMonth) * eligibleDays);
 
   const presentDays = attendanceLogs.filter(l => l.status === 'present' || l.status === 'late').length;
   const halfDays = attendanceLogs.filter(l => l.status === 'half_day').length;
   const explicitAbsentDays = attendanceLogs.filter(l => l.status === 'absent').length;
 
-  // Count missed working days (< todayStr, >= userCreatedAt) with no log, not Sunday, not Holiday, not Approved Leave
   const logDateSet = new Set(attendanceLogs.map(l => String(l.date)));
   const holidaySet = new Set((holidayDates || []).map(h => String(h)));
-  const joinedStr = userCreatedAt ? getLocalDateStr(new Date(userCreatedAt)) : null;
 
   let missedWorkingDays = 0;
   let sundayDays = 0;
   let holidayDays = 0;
   for (let day = 1; day <= daysInMonth; day++) {
     const dStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    const dow = new Date(year, month - 1, day).getDay();
-    if (dow === 0) sundayDays++;
+    const dow = getISTDayOfWeek(dStr);
+    if (weekOffSet.has(dow)) sundayDays++;
     if (holidaySet.has(dStr)) holidayDays++;
-    if (dStr >= todayStr) continue; // Don't mark today or future dates as absent yet
+    if (dStr >= todayStr) continue;
     if (joinedStr && dStr < joinedStr) continue;
     if (logDateSet.has(dStr)) continue;
-    if (dow === 0) continue; // Sunday
-    if (holidaySet.has(dStr)) continue; // Holiday
+    if (weekOffSet.has(dow)) continue;
+    if (holidaySet.has(dStr)) continue;
     const onApprovedLeave = approvedLeaves.some(l => dStr >= String(l.startDate) && dStr <= String(l.endDate));
     if (onApprovedLeave) continue;
     missedWorkingDays++;
@@ -67,16 +92,13 @@ function calculateMonthlyPayroll({
 
   const absentDays = explicitAbsentDays + missedWorkingDays;
 
-  // Critical late calculation (> 09:45:59 IST, excluding Sundays)
-  // 09:30 - 09:45 is marked late with 0 salary/leave penalty.
-  // Strictly after 09:45 AM: every 5 critical late days = 1 penalty unit.
   let criticalLateDays = 0;
   let normalLateDays = 0;
 
   attendanceLogs.forEach(l => {
     if (!l.checkIn) return;
-    const logDate = new Date(l.date || l.checkIn);
-    if (logDate.getDay() === 0) return; // Skip Sundays
+    const dow = getISTDayOfWeek(l.date || l.checkIn);
+    if (weekOffSet.has(dow)) return;
     const checkInIST = new Date(l.checkIn).toLocaleTimeString('en-GB', {
       timeZone: TIMEZONE,
       hour12: false,
@@ -84,31 +106,51 @@ function calculateMonthlyPayroll({
       minute: '2-digit',
       second: '2-digit'
     });
-    if (checkInIST > '09:45:59') {
+    if (checkInIST > criticalLateCutoff) {
       criticalLateDays++;
-    } else if (checkInIST > '09:30:59') {
+    } else if (checkInIST > lateStartCutoff) {
       normalLateDays++;
     }
   });
 
-  const latePenaltyUnits = Math.floor(criticalLateDays / 5);
+  const latePenaltyUnits = Math.floor(criticalLateDays / policy.lateToCutCount);
 
-  // Count approved leave days overlapping this month
+  // Count approved leave days overlapping this month (excluding week-off & holidays for multi-day ranges)
   let totalApprovedLeaveDays = 0;
+  const approvedHalfDayDates = new Set();
   approvedLeaves.forEach(l => {
-    let dCount = 1;
     if (l.leaveDuration === 'half_day') {
-      dCount = 0.5;
-    } else if (l.startDate && l.endDate) {
-      const s = new Date(Math.max(new Date(l.startDate), new Date(startDate)));
-      const e = new Date(Math.min(new Date(l.endDate), new Date(endDate)));
-      dCount = Math.max(1, Math.round((e - s) / (1000 * 60 * 60 * 24)) + 1);
+      totalApprovedLeaveDays += 0.5;
+      if (l.startDate) approvedHalfDayDates.add(String(l.startDate));
+      return;
     }
-    totalApprovedLeaveDays += dCount;
+    if (l.startDate && l.endDate) {
+      const sStr = String(l.startDate) < startDate ? startDate : String(l.startDate);
+      const eStr = String(l.endDate) > endDate ? endDate : String(l.endDate);
+      if (sStr <= eStr) {
+        let dCount = 0;
+        const cur = new Date(`${sStr}T12:00:00+05:30`);
+        const end = new Date(`${eStr}T12:00:00+05:30`);
+        while (cur <= end) {
+          const curStr = getLocalDateStr(cur);
+          const dow = getISTDayOfWeek(curStr);
+          if (!weekOffSet.has(dow) && !holidaySet.has(curStr)) dCount++;
+          cur.setDate(cur.getDate() + 1);
+        }
+        totalApprovedLeaveDays += dCount;
+      }
+    } else {
+      totalApprovedLeaveDays += 1;
+    }
   });
 
-  const isAttReq = attendanceRequired !== false;
-  const halfDayPenaltyDays = halfDays * 0.5;
+  // Prevent double deduction when an approved half-day leave also has a 'half_day' Attendance row
+  const unapprovedHalfDays = attendanceLogs.filter(
+    l => l.status === 'half_day' && !approvedHalfDayDates.has(String(l.date))
+  ).length;
+
+  const isAttReq = attendanceRequired !== false && policy.deductionsEnabled && eligibleDays > 0;
+  const halfDayPenaltyDays = unapprovedHalfDays * 0.5;
 
   // Step 1: Approved leaves consume monthly free quota
   let remainingQuota = quota;
@@ -116,7 +158,7 @@ function calculateMonthlyPayroll({
   remainingQuota = Math.max(0, remainingQuota - paidLeaveDays);
   const leaveLOPDays = Math.max(0, totalApprovedLeaveDays - paidLeaveDays);
 
-  // Step 2: Absent & Half-Day are NEVER auto-converted to leave — always deducted from salary
+  // Step 2: Absent & unapproved Half-Day are deducted from salary
   const chargeableAbsentDays = isAttReq ? absentDays : 0;
   const chargeableHalfDays = isAttReq ? halfDayPenaltyDays : 0;
 
@@ -136,17 +178,24 @@ function calculateMonthlyPayroll({
   const lateDeduction = isAttReq ? Math.round(lateSalaryDeductionDays * perDaySalary) : 0;
   const lopDeduction = isAttReq ? Math.round(leaveLOPDays * perDaySalary) : 0;
   const totalDeductionAmount = isAttReq ? Math.round(totalDeductionDays * perDaySalary) : 0;
-  const netPayableSalary = isAttReq ? Math.max(0, Math.round(salary - totalDeductionAmount)) : Math.round(salary);
+  const netPayableSalary = eligibleDays === 0
+    ? 0
+    : (isAttReq ? Math.max(0, Math.round(proratedBaseSalary - totalDeductionAmount)) : proratedBaseSalary);
 
   return {
     baseSalary: salary,
+    proratedBaseSalary,
+    eligibleDays,
+    joiningDate: joinedStr,
+    hrPolicy: policy,
     monthlyQuota: quota,
     remainingMonthlyQuota: remainingQuota,
     freeLeaveUsed: quota - remainingQuota,
     perDaySalary: Math.round(perDaySalary),
     daysInMonth,
-    attendanceRequired: isAttReq,
-    presentDays: isAttReq ? presentDays : daysInMonth,
+    attendanceRequired: attendanceRequired !== false,
+    deductionsEnabled: policy.deductionsEnabled,
+    presentDays: eligibleDays === 0 ? 0 : (attendanceRequired !== false ? presentDays : eligibleDays),
     sundayDays,
     holidayDays,
     halfDays: isAttReq ? halfDays : 0,

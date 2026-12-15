@@ -15,6 +15,13 @@ router.get('/', checkPermission('uam', 'audit-logs-list', 'canView'), async (req
 
     const where = {};
 
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId) {
+        return res.json({ success: true, total: 0, page: 1, limit: 10, totalPages: 1, logs: [] });
+      }
+      where.organizationId = req.user.organizationId;
+    }
+
     if (module) {
       where.module = module;
     }

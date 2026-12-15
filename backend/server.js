@@ -1,15 +1,28 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
 const http = require('http');
 const socketIo = require('socket.io');
 const { connectDB } = require('./config/db');
 
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,https://crm.axiino.com,https://crm-169-58-78-11.sslip.io')
+  .split(',')
+  .map(o => o.trim())
+  .filter(Boolean);
+
+const corsOriginValidator = (origin, callback) => {
+  if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+  return callback(new Error('CORS policy: Origin not allowed'));
+};
+
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 const io = socketIo(server, {
   cors: {
-    origin: true,
+    origin: corsOriginValidator,
     credentials: true
   }
 });
@@ -21,7 +34,7 @@ const activeCallPairs = new Map();
 
 // Configure socket authentication middleware
 io.use(async (socket, next) => {
-  const token = socket.handshake.auth?.token || socket.handshake.query?.token;
+  const token = socket.handshake.auth?.token;
   if (!token) return next(new Error('Authentication error: Token missing'));
 
   try {
@@ -50,8 +63,10 @@ io.on('connection', (socket) => {
   
   if (!activeUsers.has(userId)) {
     activeUsers.set(userId, new Set());
-    // Broadcast user online status change
-    io.emit('status_change', { userId, isOnline: true });
+    // Broadcast user online status change scoped to same organization only
+    if (socket.user.organizationId) {
+      io.to(`org_${socket.user.organizationId}`).emit('status_change', { userId, isOnline: true });
+    }
   }
   activeUsers.get(userId).add(socket.id);
 
@@ -166,8 +181,10 @@ io.on('connection', (socket) => {
       userSockets.delete(socket.id);
       if (userSockets.size === 0) {
         activeUsers.delete(userId);
-        // Broadcast user offline status change
-        io.emit('status_change', { userId, isOnline: false });
+        // Broadcast user offline status change scoped to same organization only
+        if (socket.user.organizationId) {
+          io.to(`org_${socket.user.organizationId}`).emit('status_change', { userId, isOnline: false });
+        }
       }
     }
   });
@@ -181,13 +198,25 @@ app.set('activeUsers', activeUsers);
 const { startAttendanceReminderService } = require('./utils/attendanceReminder');
 startAttendanceReminderService(io, activeUsers);
 
-// Middleware
+// Security & Middleware
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(cors({
-  origin: true,
+  origin: corsOriginValidator,
   credentials: true
 }));
-app.use(express.json({ limit: '200mb' }));
-app.use(express.urlencoded({ extended: true, limit: '200mb' }));
+app.use(express.json({ limit: '5mb' }));
+app.use(express.urlencoded({ extended: true, limit: '5mb' }));
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many requests, please try again later.' }
+});
+app.use('/api/auth', authLimiter);
+app.use('/api/public', authLimiter);
+app.use('/api/esign/public', authLimiter);
 
 // Routes
 app.use('/api/auth', require('./routes/auth'));
@@ -213,7 +242,11 @@ app.use('/api/notifications', require('./routes/notifications'));
 app.use('/api/public', require('./routes/publicSaas'));
 app.use('/api/saas-admin', require('./routes/saasAdmin'));
 app.use('/api/esign', require('./routes/esign'));
-app.use('/uploads', require('express').static(require('path').join(__dirname, 'uploads')));
+app.use('/uploads', (req, res, next) => {
+  res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  next();
+}, express.static(require('path').join(__dirname, 'uploads')));
 
 // Health check
 app.get('/api/health', (req, res) => {
@@ -374,10 +407,10 @@ const startServer = async () => {
           tagline: 'Best for multi-company businesses',
           monthlyPrice: 4999,
           yearlyPrice: 3999,
-          maxCompanies: 5,
+          maxCompanies: 2,
           maxUsers: 50,
           maxLeads: 25000,
-          features: ['Up to 5 Companies in 1 Org', 'Up to 50 Active Users', 'Full Granular UAM', 'Automated Payroll & PDF Payslips', 'Operations & Team Chat']
+          features: ['Up to 2 Companies in 1 Org', 'Up to 50 Active Users', 'Full Granular UAM', 'Automated Payroll & PDF Payslips', 'Operations & Team Chat']
         },
         {
           code: 'enterprise',
@@ -385,9 +418,9 @@ const startServer = async () => {
           tagline: 'Custom scale & white-label SaaS',
           monthlyPrice: 12999,
           yearlyPrice: 9999,
-          maxCompanies: 999,
-          maxUsers: 9999,
-          maxLeads: 500000,
+          maxCompanies: -1,
+          maxUsers: -1,
+          maxLeads: -1,
           features: ['Unlimited Companies & Users', 'White-Label Domain & Branding', 'Dedicated Backups & Priority SLA']
         }
       ];

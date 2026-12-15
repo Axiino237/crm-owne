@@ -81,7 +81,8 @@ router.post('/forgot-password', async (req, res) => {
     const user = await User.findOne({ where: { email: email.toLowerCase() } });
     if (!user) return res.json({ success: true, message: 'If this email exists, an OTP has been sent.' });
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const crypto = require('crypto');
+    const otp = String(crypto.randomInt(100000, 1000000));
     const otpExpiry = new Date(Date.now() + 10 * 60 * 1000);
 
     await user.update({ resetOTP: otp, resetOTPExpiry: otpExpiry, resetOTPVerified: false });
@@ -236,8 +237,13 @@ router.put('/profile', protect, async (req, res) => {
         if (matches) {
           let ext = matches[1].toLowerCase();
           if (ext === 'jpeg') ext = 'jpg';
-          if (ext === 'svg+xml') ext = 'svg';
+          if (!['png', 'jpg', 'webp', 'gif'].includes(ext)) {
+            return res.status(400).json({ success: false, message: 'Only PNG, JPG, WEBP, or GIF avatars are allowed' });
+          }
           const buffer = Buffer.from(matches[2], 'base64');
+          if (buffer.length > 2 * 1024 * 1024) {
+            return res.status(400).json({ success: false, message: 'Avatar image must be under 2MB' });
+          }
           const filename = `avatar-${user.id}-${Date.now()}.${ext}`;
           const filePath = path.join(avatarUploadDir, filename);
           fs.writeFileSync(filePath, buffer);

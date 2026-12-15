@@ -17,6 +17,9 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
   const canEditTenants = isSuper && hasPermission('saas', 'saas-tenants', 'canEdit');
 
   const [tab, setTab] = useState(mode === 'tenants' && isSuper ? 'tenants' : 'billing');
+  useEffect(() => {
+    setTab(mode === 'tenants' && isSuper ? 'tenants' : 'billing');
+  }, [mode, isSuper]);
   const [loading, setLoading] = useState(true);
   const [billingCycle, setBillingCycle] = useState('yearly');
 
@@ -28,6 +31,38 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
 
   // Platform Admin State
   const [overview, setOverview] = useState(null);
+  const [editPlan, setEditPlan] = useState(null);
+  const [savingPlan, setSavingPlan] = useState(false);
+
+  const handleSavePlan = async (e) => {
+    e.preventDefault();
+    if (!editPlan?.id) return;
+    setSavingPlan(true);
+    try {
+      const payload = {
+        name: editPlan.name,
+        tagline: editPlan.tagline,
+        monthlyPrice: editPlan.monthlyPrice,
+        yearlyPrice: editPlan.yearlyPrice,
+        maxCompanies: editPlan.maxCompanies,
+        maxUsers: editPlan.maxUsers,
+        maxLeads: editPlan.maxLeads,
+        features: typeof editPlan.featuresText === 'string'
+          ? editPlan.featuresText.split('\n').map(s => s.trim()).filter(Boolean)
+          : (editPlan.features || [])
+      };
+      const res = await api.put(`/saas-admin/plans/${editPlan.id}`, payload);
+      if (res.data?.success) {
+        toast.success(res.data.message || 'Plan updated!');
+        setEditPlan(null);
+        await loadData();
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update plan');
+    } finally {
+      setSavingPlan(false);
+    }
+  };
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -223,6 +258,99 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
                 </table>
               </div>
             </div>
+            {/* Editable SaaS Plans */}
+            {canEditTenants && Array.isArray(overview?.plans) && overview.plans.length > 0 && (
+              <div style={{ marginTop: 22 }}>
+                <div style={{ fontSize: '0.92rem', fontWeight: 800, marginBottom: 12 }}>
+                  ⚙️ SaaS Plans & Quota Limits (Editable — `-1` = Unlimited ∞)
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14 }}>
+                  {overview.plans.map(p => (
+                    <div key={p.id} className="card" style={{ padding: 16 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                        <div style={{ fontWeight: 800, fontSize: '1rem' }}>{p.name}</div>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          style={{ fontSize: '0.72rem', padding: '4px 10px' }}
+                          onClick={() => setEditPlan({
+                            ...p,
+                            featuresText: Array.isArray(p.features) ? p.features.join('\n') : ''
+                          })}
+                        >
+                          Edit Limits
+                        </button>
+                      </div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: 8 }}>
+                        {formatINR(p.yearlyPrice)}/mo (yearly) • {formatINR(p.monthlyPrice)}/mo (monthly)
+                      </div>
+                      <div style={{ fontSize: '0.8rem', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                        <span>🏢 {p.maxCompanies > 0 ? p.maxCompanies : '∞'} Co</span>
+                        <span>👥 {p.maxUsers > 0 ? p.maxUsers : '∞'} Users</span>
+                        <span>🎯 {p.maxLeads > 0 ? Number(p.maxLeads).toLocaleString('en-IN') : '∞'} Leads</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {editPlan && (
+              <div className="modal-overlay">
+                <div className="modal" style={{ maxWidth: 520 }}>
+                  <div className="modal-header">
+                    <h3 className="modal-title">Edit {editPlan.name} Plan Limits</h3>
+                    <button className="btn btn-icon" onClick={() => setEditPlan(null)}>✕</button>
+                  </div>
+                  <form onSubmit={handleSavePlan}>
+                    <div className="modal-body">
+                      <div className="grid-2">
+                        <div className="form-group">
+                          <label className="form-label">Plan Name</label>
+                          <input className="form-control" value={editPlan.name} onChange={e => setEditPlan(p => ({ ...p, name: e.target.value }))} required />
+                        </div>
+                        <div className="form-group">
+                          <label className="form-label">Tagline</label>
+                          <input className="form-control" value={editPlan.tagline || ''} onChange={e => setEditPlan(p => ({ ...p, tagline: e.target.value }))} />
+                        </div>
+                      </div>
+                      <div className="grid-2">
+                        <div className="form-group">
+                          <label className="form-label">Monthly Price (₹)</label>
+                          <input type="number" min="0" className="form-control" value={editPlan.monthlyPrice} onChange={e => setEditPlan(p => ({ ...p, monthlyPrice: e.target.value }))} required />
+                        </div>
+                        <div className="form-group">
+                          <label className="form-label">Yearly Price (₹/mo)</label>
+                          <input type="number" min="0" className="form-control" value={editPlan.yearlyPrice} onChange={e => setEditPlan(p => ({ ...p, yearlyPrice: e.target.value }))} required />
+                        </div>
+                      </div>
+                      <div className="grid-3">
+                        <div className="form-group">
+                          <label className="form-label">Max Companies (-1 = ∞)</label>
+                          <input type="number" className="form-control" value={editPlan.maxCompanies} onChange={e => setEditPlan(p => ({ ...p, maxCompanies: e.target.value }))} required />
+                        </div>
+                        <div className="form-group">
+                          <label className="form-label">Max Users (-1 = ∞)</label>
+                          <input type="number" className="form-control" value={editPlan.maxUsers} onChange={e => setEditPlan(p => ({ ...p, maxUsers: e.target.value }))} required />
+                        </div>
+                        <div className="form-group">
+                          <label className="form-label">Max Leads (-1 = ∞)</label>
+                          <input type="number" className="form-control" value={editPlan.maxLeads} onChange={e => setEditPlan(p => ({ ...p, maxLeads: e.target.value }))} required />
+                        </div>
+                      </div>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">Features (one per line)</label>
+                        <textarea className="form-control" rows={4} value={editPlan.featuresText} onChange={e => setEditPlan(p => ({ ...p, featuresText: e.target.value }))} />
+                      </div>
+                    </div>
+                    <div className="modal-footer">
+                      <button type="button" className="btn btn-outline" onClick={() => setEditPlan(null)}>Cancel</button>
+                      <button type="submit" className="btn btn-primary" disabled={savingPlan}>{savingPlan ? 'Saving...' : 'Save Plan'}</button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            )}
           </>
         ) : (
           <>
@@ -264,9 +392,9 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
                 {[
-                  { label: 'Companies Used', used: usage.companies, max: currentPlan?.maxCompanies || '∞', icon: <RiBuilding2Line /> },
-                  { label: 'Active Staff Used', used: usage.users, max: currentPlan?.maxUsers || '∞', icon: <RiTeamLine /> },
-                  { label: 'Leads Stored', used: usage.leads, max: currentPlan?.maxLeads || '∞', icon: <RiShieldCheckLine /> }
+                  { label: 'Companies Used', used: usage.companies, max: currentPlan?.maxCompanies > 0 ? currentPlan.maxCompanies : '∞', icon: <RiBuilding2Line /> },
+                  { label: 'Active Staff Used', used: usage.users, max: currentPlan?.maxUsers > 0 ? currentPlan.maxUsers : '∞', icon: <RiTeamLine /> },
+                  { label: 'Leads Stored', used: usage.leads, max: currentPlan?.maxLeads > 0 ? currentPlan.maxLeads : '∞', icon: <RiShieldCheckLine /> }
                 ].map((q, i) => (
                   <div key={i} style={{ padding: 14, borderRadius: 12, background: 'var(--bg-secondary)', border: '1px solid var(--border)' }}>
                     <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>

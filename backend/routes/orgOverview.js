@@ -15,9 +15,21 @@ router.get('/', checkPermission('dashboard', 'org-overview', 'canView'), async (
   try {
     const orgWhere = { isActive: true };
 
-    // Non-super admins see only their own org
-    if (!req.user.isSuperAdmin && req.user.organizationId) {
+    // Non-super admins see only their own org (fail-closed)
+    if (!req.user.isSuperAdmin) {
+      if (!req.user.organizationId) {
+        return res.status(403).json({ success: false, message: 'Organization context required' });
+      }
       orgWhere.id = req.user.organizationId;
+    }
+
+    const isOrgOrSuper = req.user.isSuperAdmin || req.user.role?.level === 'org_admin';
+    const allowedCompanies = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+      ? req.user.companyIds
+      : (req.user.companyId ? [req.user.companyId] : []);
+    const companyWhere = {};
+    if (!isOrgOrSuper) {
+      companyWhere.id = allowedCompanies.length > 0 ? allowedCompanies : '00000000-0000-0000-0000-000000000000';
     }
 
     const organizations = await Organization.findAll({
@@ -28,6 +40,8 @@ router.get('/', checkPermission('dashboard', 'org-overview', 'canView'), async (
         {
           model: Company,
           as: 'companies',
+          where: Object.keys(companyWhere).length ? companyWhere : undefined,
+          required: false,
           attributes: ['id', 'name', 'code', 'email', 'phone'],
           include: [
             {

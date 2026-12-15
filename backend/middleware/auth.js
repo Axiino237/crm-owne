@@ -5,8 +5,6 @@ const protect = async (req, res, next) => {
   let token;
   if (req.headers.authorization?.startsWith('Bearer')) {
     token = req.headers.authorization.split(' ')[1];
-  } else if (req.query.token) {
-    token = req.query.token;
   }
 
   if (!token)
@@ -25,8 +23,10 @@ const protect = async (req, res, next) => {
     if (!req.user.isActive)
       return res.status(401).json({ success: false, message: 'Account is deactivated' });
 
-    // Asynchronously update last active timestamp (heartbeat)
-    User.update({ lastActiveAt: new Date() }, { where: { id: req.user.id } }).catch(() => {});
+    // Throttled heartbeat update (at most once every 5 minutes per user)
+    if (!req.user.lastActiveAt || (Date.now() - new Date(req.user.lastActiveAt).getTime()) > 5 * 60 * 1000) {
+      User.update({ lastActiveAt: new Date() }, { where: { id: req.user.id } }).catch(() => {});
+    }
 
     next();
   } catch (error) {

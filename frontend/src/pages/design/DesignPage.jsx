@@ -154,7 +154,7 @@ const ViewDesignModal = ({ order, onClose, onUploadClick }) => {
             ) : (
               <div style={{ textAlign: 'center', padding: '16px', color: 'var(--text-secondary)', fontSize: '0.825rem' }}>
                 <div style={{ marginBottom: 6, color: '#ef4444', fontWeight: 600 }}>⚠️ No requirement document attached yet.</div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 8 }}>Requirment file illama designer assign panna mudiyathu.</div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 8 }}>A requirement document must be attached before assigning.</div>
                 <button
                   className="btn btn-sm btn-primary"
                   onClick={() => { onClose(); onUploadClick(order); }}
@@ -276,7 +276,7 @@ const UploadRequirementModal = ({ order, onClose, onUploaded }) => {
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 const DesignPage = () => {
-  const { hasPermission, selectedCompanyId } = useAuth();
+  const { hasPermission, selectedCompanyId, getTerm } = useAuth();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [viewOrder, setViewOrder] = useState(null);
@@ -334,7 +334,7 @@ const DesignPage = () => {
     
     // ⛔ Rule: requirment file illama assign panna mudiyathu
     if (selectedDesignerId && !hasDoc) {
-      toast.error('Requirment file illama assign panna mudiyathu! Please upload requirement doc (PDF/Excel/CSV/Doc).');
+      toast.error('Please upload a requirement document (PDF/Excel/CSV/Doc) before assigning.');
       return;
     }
 
@@ -438,12 +438,12 @@ const DesignPage = () => {
               <table className="table table-sticky-actions">
                 <thead>
                   <tr>
-                    <th>Company</th>
-                    <th>Exhibition</th>
-                    <th>Stall Info</th>
+                    <th>{getTerm('entityLabel', 'Client / Account')}</th>
+                    <th>{getTerm('sourceLabel', 'Project / Source')}</th>
+                    <th>{getTerm('opsSpecsLabel', 'Specifications')}</th>
                     <th>Lead</th>
                     <th>Submitted By</th>
-                    <th>Designer</th>
+                    <th>{getTerm('assigneeLabel', 'Assigned To')}</th>
                     <th>Deadline</th>
                     <th>Date</th>
                     <th style={{ textAlign: 'right' }}>Actions</th>
@@ -672,7 +672,7 @@ const DesignPage = () => {
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                           {hasExistingDoc
                             ? (assigningOrder.requirementDocName || 'Requirement Document')
-                            : 'Requirment file illama designer assign panna mudiyathu.'
+                            : 'A requirement document must be attached before assigning.'
                           }
                         </div>
                       </div>
