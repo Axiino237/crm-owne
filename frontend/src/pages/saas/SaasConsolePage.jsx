@@ -187,21 +187,53 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
     }
   };
 
+  const handleCancelAutopay = async () => {
+    if (!window.confirm('Cancel recurring autopay? Your plan access will remain active until the end of the current billing period.')) return;
+    try {
+      const res = await api.post('/saas-admin/subscription/cancel-autopay');
+      if (res.data?.success) {
+        toast.success(res.data.message || 'Autopay cancelled.');
+        await loadData();
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to cancel autopay');
+    }
+  };
+
+  const handleExportData = async () => {
+    try {
+      const res = await api.get('/saas-admin/export-data?format=json', { responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `crm_org_export_${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success('Organization data exported!');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to export data');
+    }
+  };
+
+  const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
   const handlePrintInvoice = (inv) => {
     const win = window.open('', '_blank', 'width=760,height=680');
     if (!win) return;
     win.document.write(`
-      <html><head><title>Invoice ${inv.invoiceNumber}</title>
+      <html><head><title>Invoice ${escHtml(inv.invoiceNumber)}</title>
       <style>body{font-family:Inter,Arial,sans-serif;padding:36px;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:24px}th,td{border:1px solid #cbd5e1;padding:10px;text-align:left}th{background:#f8fafc}</style>
       </head><body>
-      <h2>Tax Invoice — ${inv.invoiceNumber}</h2>
-      <p><strong>Billed To:</strong> ${inv.organization?.name || user?.organization?.name || 'Customer'} (${inv.organization?.email || user?.email || ''})</p>
-      <p><strong>Date:</strong> ${inv.paidAt ? new Date(inv.paidAt).toLocaleDateString('en-IN') : ''} | <strong>Payment ID:</strong> ${inv.razorpayPaymentId || '—'}</p>
+      <h2>Tax Invoice — ${escHtml(inv.invoiceNumber)}</h2>
+      <p><strong>Billed To:</strong> ${escHtml(inv.organization?.name || user?.organization?.name || 'Customer')} (${escHtml(inv.organization?.email || user?.email || '')})</p>
+      <p><strong>Date:</strong> ${inv.paidAt ? new Date(inv.paidAt).toLocaleDateString('en-IN') : ''} | <strong>Payment ID:</strong> ${escHtml(inv.razorpayPaymentId || '—')}</p>
       <table>
-        <thead><tr><th>Description</th><th>Billing Cycle</th><th>Base</th><th>GST (${inv.taxRate}%)</th><th>Total</th></tr></thead>
+        <thead><tr><th>Description</th><th>Billing Cycle</th><th>Base</th><th>GST (${escHtml(inv.taxRate)}%)</th><th>Total</th></tr></thead>
         <tbody><tr>
-          <td>Axiino CRM — ${inv.plan?.name || 'Subscription'}</td>
-          <td style="text-transform:capitalize">${inv.billingCycle}</td>
+          <td>Axiino CRM — ${escHtml(inv.plan?.name || 'Subscription')}</td>
+          <td style="text-transform:capitalize">${escHtml(inv.billingCycle)}</td>
           <td>${formatINR(inv.baseAmount)}</td>
           <td>${formatINR(inv.taxAmount)}</td>
           <td><strong>${formatINR(inv.totalAmount)}</strong></td>
@@ -507,9 +539,33 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
                         : `⏳ ${trialDaysLeft} day(s) remaining in your 14-day free trial`}
                     </div>
                   )}
+                  {subData?.cancelAtPeriodEnd && subData?.currentPeriodEnd && (
+                    <div style={{ fontSize: '0.8rem', color: '#f59e0b', marginTop: 4, fontWeight: 600 }}>
+                      Autopay cancelled — access remains active until {new Date(subData.currentPeriodEnd).toLocaleDateString('en-IN')}.
+                    </div>
+                  )}
                 </div>
 
-                <div style={{ display: 'flex', gap: 6, background: 'var(--bg-secondary)', padding: 4, borderRadius: 10, border: '1px solid var(--border)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline"
+                    onClick={handleExportData}
+                    style={{ fontSize: '0.78rem' }}
+                  >
+                    Export Org Data
+                  </button>
+                  {subData?.gatewaySubscriptionId && !subData?.cancelAtPeriodEnd && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline"
+                      onClick={handleCancelAutopay}
+                      style={{ fontSize: '0.78rem', color: '#f87171', borderColor: 'rgba(248, 113, 113, 0.4)' }}
+                    >
+                      Cancel Autopay
+                    </button>
+                  )}
+                  <div style={{ display: 'flex', gap: 6, background: 'var(--bg-secondary)', padding: 4, borderRadius: 10, border: '1px solid var(--border)' }}>
                   <button
                     className={`btn ${billingCycle === 'monthly' ? 'btn-primary' : ''}`}
                     style={{ fontSize: '0.78rem', padding: '5px 12px', background: billingCycle === 'monthly' ? undefined : 'transparent', border: 'none' }}
@@ -524,6 +580,7 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
                   >
                     Yearly (Save 20%)
                   </button>
+                  </div>
                 </div>
               </div>
 

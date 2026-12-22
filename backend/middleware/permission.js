@@ -11,12 +11,11 @@ const checkPermission = (module, screen, action = 'canView') => {
       if (!req.user.roleId)
         return res.status(403).json({ success: false, message: 'No role assigned' });
 
-      const permission = await Permission.findOne({
+      const matchingPerms = await Permission.findAll({
         where: { roleId: req.user.roleId, module, screen }
       });
 
-      if (!permission) {
-        // Default to allow for Super Admin if no explicit record exists in DB
+      if (!matchingPerms || matchingPerms.length === 0) {
         if (req.user.isSuperAdmin) {
           return next();
         }
@@ -26,14 +25,15 @@ const checkPermission = (module, screen, action = 'canView') => {
         });
       }
 
-      if (!permission[action]) {
+      const permitted = matchingPerms.find(p => Boolean(p[action]));
+      if (!permitted) {
         return res.status(403).json({
           success: false,
           message: `Access denied: You don't have ${action} permission on ${module}/${screen}`
         });
       }
 
-      req.permission = permission;
+      req.permission = permitted;
       next();
     } catch (error) {
       return res.status(500).json({ success: false, message: 'Permission check failed', error: error.message });

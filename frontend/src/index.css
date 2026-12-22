@@ -1230,3 +1230,18 @@ textarea.form-control {
     grid-template-columns: 1fr;
   }
 }
+
+/* Quotation Builder Split-Pane Mobile Stacking */
+@media (max-width: 900px) {
+  #split-pane-container {
+    grid-template-columns: 1fr !important;
+    gap: 16px !important;
+  }
+  #split-pane-resizer {
+    display: none !important;
+  }
+  #split-pane-container > div {
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+}

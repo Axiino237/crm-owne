@@ -56,19 +56,29 @@ router.get('/users', checkPermission('uam', 'users-list', 'canView'), async (req
       where.organizationId = req.user.organizationId;
     }
 
-    // Company filter: If companyId is passed (and not 'all'), filter by companyId or companyIds JSONB
+    const allowedCompanyIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+      ? req.user.companyIds.map(String)
+      : (req.user.companyId ? [String(req.user.companyId)] : []);
+
+    // Company filter: enforce allowedCompanyIds for non-directors
     if (companyId && companyId !== 'all') {
+      if (!isDirectorOrSuper && !allowedCompanyIds.includes(String(companyId))) {
+        return res.status(403).json({ success: false, message: 'Access denied: Company outside your allowed scope' });
+      }
       andConditions.push({
         [Op.or]: [
           { companyId },
           { companyIds: { [Op.contains]: [companyId] } }
         ]
       });
-    } else if (!isDirectorOrSuper && req.user.companyId) {
+    } else if (!isDirectorOrSuper) {
+      if (allowedCompanyIds.length === 0) {
+        return res.json({ success: true, total: 0, page: parsedPage || 1, limit: 10, totalPages: 1, users: [] });
+      }
       andConditions.push({
         [Op.or]: [
-          { companyId: req.user.companyId },
-          { companyIds: { [Op.contains]: [req.user.companyId] } }
+          { companyId: { [Op.in]: allowedCompanyIds } },
+          ...allowedCompanyIds.map(cid => ({ companyIds: { [Op.contains]: [cid] } }))
         ]
       });
     }
