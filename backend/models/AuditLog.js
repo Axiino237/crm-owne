@@ -12,6 +12,10 @@ const AuditLog = sequelize.define('AuditLog', {
     allowNull: true,
     references: { model: 'crm_users', key: 'id' }
   },
+  organizationId: {
+    type: DataTypes.UUID,
+    allowNull: true
+  },
   userName: {
     type: DataTypes.STRING,
     allowNull: true

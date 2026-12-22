@@ -61,21 +61,21 @@ const ViewDesignModal = ({ order, onClose }) => {
           <div className="form-grid-2" style={{ gap: '0 28px' }}>
             <Field label="Company Name" value={order.companyName} />
             <Field label="Website" value={order.website} />
-            <Field label="Exhibition Name" value={order.exhibitionName} />
-            <Field label="Stall No." value={order.stallNo} />
-            <Field label="Hall No." value={order.hallNo} />
-            <Field label="Stall Size" value={order.stallSize} />
-            <Field label="No. of Sides Open" value={order.sidesOpen} />
-            <Field label="Reception Counter" value={order.receptionCounter} />
-            <Field label="Round Table + Bar Stool" value={order.roundTableBarStool} />
-            <Field label="Closed Meeting Room" value={order.closedMeetingRoom} />
-            <Field label="Product Display Podiums" value={order.productDisplayPodiums} />
-            <Field label="Posters Required" value={order.postersRequired} />
-            <Field label="Brochure Stand" value={order.brochureStand} />
-            <Field label="Pantry / Storage Area" value={order.pantryStorageArea} />
-            <Field label="Plasma TV" value={order.plasmaTV} />
-            <Field label="Flooring Type" value={order.flooringType} />
-            <Field label="Color Scheme" value={order.colorScheme} />
+            <Field label="Project / Event Name" value={order.exhibitionName} />
+            <Field label="Reference / Unit No." value={order.stallNo} />
+            <Field label="Location / Wing" value={order.hallNo} />
+            <Field label="Scope / Dimensions" value={order.stallSize} />
+            <Field label="Configuration / Variants" value={order.sidesOpen} />
+            <Field label="Front Desk / Reception" value={order.receptionCounter} />
+            <Field label="Seating / Furniture" value={order.roundTableBarStool} />
+            <Field label="Meeting / Discussion Space" value={order.closedMeetingRoom} />
+            <Field label="Display Units / Modules" value={order.productDisplayPodiums} />
+            <Field label="Print / Visual Collateral" value={order.postersRequired} />
+            <Field label="Brochures / Collateral" value={order.brochureStand} />
+            <Field label="Storage / Utility Area" value={order.pantryStorageArea} />
+            <Field label="Display Screen / AV" value={order.plasmaTV} />
+            <Field label="Finish / Material Type" value={order.flooringType} />
+            <Field label="Brand / Color Theme" value={order.colorScheme} />
             <Field label="Approx. Budget (Rs. Lacs)" value={order.approxBudget} />
           </div>
           {order.productNature && <Field label="Nature / Specifications of Products" value={order.productNature} />}
@@ -299,18 +299,18 @@ const CompleteModelModal = ({ order, onClose, onCompleted }) => {
           {/* Section: Stall Info */}
           <div style={{ marginBottom: 16 }}>
             <div style={{ fontSize: '0.66rem', fontWeight: 700, color: '#818cf8', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 5 }}>
-              📐 Stall Information
+              📐 Project Information
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))', gap: '10px 12px' }}>
               {[
-                { label: 'Exhibition', value: order.exhibitionName },
-                { label: 'Stall No.', value: order.stallNo },
-                { label: 'Hall No.', value: order.hallNo },
-                { label: 'Stall Size', value: order.stallSize },
-                { label: 'Sides Open', value: order.sidesOpen },
+                { label: 'Project / Event', value: order.exhibitionName },
+                { label: 'Reference / Unit No.', value: order.stallNo },
+                { label: 'Location / Wing', value: order.hallNo },
+                { label: 'Scope / Dimensions', value: order.stallSize },
+                { label: 'Configuration', value: order.sidesOpen },
                 { label: 'Budget', value: order.approxBudget ? `₹${order.approxBudget} Lacs` : null },
-                { label: 'Flooring Type', value: order.flooringType },
-                { label: 'Color Scheme', value: order.colorScheme },
+                { label: 'Finish / Material', value: order.flooringType },
+                { label: 'Brand Theme', value: order.colorScheme },
               ].filter(f => f.value).map(({ label, value }) => (
                 <div key={label} style={{ padding: '8px 10px', background: 'rgba(255,255,255,0.03)', borderRadius: 8, border: '1px solid var(--border)' }}>
                   <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 3 }}>{label}</div>
@@ -324,18 +324,18 @@ const CompleteModelModal = ({ order, onClose, onCompleted }) => {
           {(order.receptionCounter || order.roundTableBarStool || order.closedMeetingRoom || order.productDisplayPodiums || order.plasmaTV || order.postersRequired || order.brochureStand || order.pantryStorageArea) && (
             <div style={{ marginBottom: 16 }}>
               <div style={{ fontSize: '0.66rem', fontWeight: 700, color: '#f59e0b', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 10 }}>
-                🪑 Furniture & Fixtures
+                🧩 Deliverables & Fixtures
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))', gap: '10px 12px' }}>
                 {[
-                  { label: 'Reception Counter', value: order.receptionCounter },
-                  { label: 'Round Table + Bar Stool', value: order.roundTableBarStool },
-                  { label: 'Closed Meeting Room', value: order.closedMeetingRoom },
-                  { label: 'Product Podiums', value: order.productDisplayPodiums },
-                  { label: 'Plasma TV', value: order.plasmaTV },
-                  { label: 'Posters Required', value: order.postersRequired },
+                  { label: 'Front Desk / Reception', value: order.receptionCounter },
+                  { label: 'Seating / Furniture', value: order.roundTableBarStool },
+                  { label: 'Meeting Space', value: order.closedMeetingRoom },
+                  { label: 'Display Units', value: order.productDisplayPodiums },
+                  { label: 'Display Screen / AV', value: order.plasmaTV },
+                  { label: 'Print / Collateral', value: order.postersRequired },
                   { label: 'Brochure Stand', value: order.brochureStand },
-                  { label: 'Pantry / Storage', value: order.pantryStorageArea },
+                  { label: 'Storage / Utility', value: order.pantryStorageArea },
                 ].filter(f => f.value).map(({ label, value }) => (
                   <div key={label} style={{ padding: '8px 10px', background: 'rgba(245,158,11,0.04)', borderRadius: 8, border: '1px solid rgba(245,158,11,0.15)' }}>
                     <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 3 }}>{label}</div>
@@ -643,7 +643,7 @@ const MyProjectsPage = () => {
           <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             🎨 My Projects
           </h1>
-          <p className="page-subtitle">Manage stall design projects accepted by you</p>
+          <p className="page-subtitle">Manage design & project deliverables assigned to you</p>
         </div>
         <button className="btn btn-outline" onClick={fetchOrders} disabled={loading} title="Refresh">
           <RiRefreshLine style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} /> Refresh

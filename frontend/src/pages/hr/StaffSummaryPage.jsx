@@ -450,7 +450,7 @@ const StaffSummaryPage = () => {
                         <td>
                           <div>
                             <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 4 }}>
-                              <RiBuildingLine style={{ color: 'var(--accent)' }} /> {emp.organization?.name || 'Umshiv'}
+                              <RiBuildingLine style={{ color: 'var(--accent)' }} /> {emp.organization?.name || 'Organization'}
                             </span>
                             <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', display: 'block', marginTop: 2 }}>
                               {emp.department?.name || 'General Dept'}

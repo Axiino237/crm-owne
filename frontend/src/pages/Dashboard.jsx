@@ -2744,10 +2744,10 @@ const Dashboard = () => {
                   </div>
                   <div>
                     <h3 style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-                      Upcoming Closed Projects & Expos
+                      Upcoming Closed Projects & Deadlines
                     </h3>
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                      Chronological exhibition schedule • Auto-removes once Expo Date finishes
+                      Chronological project schedule • Auto-removes once Target Date finishes
                     </span>
                   </div>
                 </div>
@@ -2777,10 +2777,10 @@ const Dashboard = () => {
                 }}>
                   <div style={{ fontSize: '2rem', marginBottom: 6 }}>📅</div>
                   <div style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: 4 }}>
-                    No Upcoming Closed Expos Scheduled
+                    No Upcoming Closed Projects Scheduled
                   </div>
                   <div style={{ fontSize: '0.775rem', color: 'var(--text-secondary)' }}>
-                    Add an Expo Date when editing leads or closed sales to automatically track upcoming exhibition deadlines here.
+                    Add a Target Date when editing leads or closed sales to automatically track upcoming deadlines here.
                   </div>
                 </div>
               ) : (

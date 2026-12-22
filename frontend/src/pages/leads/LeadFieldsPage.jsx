@@ -722,11 +722,11 @@ const LeadFieldsPage = () => {
                 </div>
                 <div>
                   <label style={LABEL_STYLE}>Contact Person Name</label>
-                  <input style={INPUT_STYLE} placeholder="Full Name..." disabled defaultValue="Aravindhan" />
+                  <input style={INPUT_STYLE} placeholder="Full Name..." disabled defaultValue="John Doe" />
                 </div>
                 <div>
                   <label style={LABEL_STYLE}>Email Address</label>
-                  <input style={INPUT_STYLE} placeholder="client@example.com" disabled defaultValue="aravindhan@example.com" />
+                  <input style={INPUT_STYLE} placeholder="client@example.com" disabled defaultValue="john.doe@example.com" />
                 </div>
                 <div>
                   <label style={LABEL_STYLE}>Phone Number</label>

@@ -135,6 +135,8 @@ const connectDB = async () => {
       'ALTER TABLE crm_holidays ADD COLUMN IF NOT EXISTS "companyId" UUID DEFAULT NULL',
       'ALTER TABLE crm_design_orders ADD COLUMN IF NOT EXISTS "companyId" UUID DEFAULT NULL',
       'UPDATE crm_design_orders d SET "companyId" = l."companyId" FROM crm_leads l WHERE d."leadId" = l.id AND d."companyId" IS NULL AND l."companyId" IS NOT NULL',
+      'ALTER TABLE crm_audit_logs ADD COLUMN IF NOT EXISTS "organizationId" UUID DEFAULT NULL',
+      'UPDATE crm_audit_logs a SET "organizationId" = u."organizationId" FROM crm_users u WHERE a."userId" = u.id AND a."organizationId" IS NULL AND u."organizationId" IS NOT NULL',
       'ALTER TABLE crm_roles DROP CONSTRAINT IF EXISTS crm_roles_code_key',
       'DROP INDEX IF EXISTS crm_roles_code_key',
       'CREATE UNIQUE INDEX IF NOT EXISTS crm_roles_code_org_unique ON crm_roles (code, "organizationId") WHERE "organizationId" IS NOT NULL',

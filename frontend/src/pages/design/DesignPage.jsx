@@ -72,21 +72,21 @@ const ViewDesignModal = ({ order, onClose, onUploadClick }) => {
           <div className="form-grid-2" style={{ gap: '0 28px' }}>
             <Field label="Company Name" value={order.companyName} />
             <Field label="Website" value={order.website} />
-            <Field label="Exhibition Name" value={order.exhibitionName} />
-            <Field label="Stall No." value={order.stallNo} />
-            <Field label="Hall No." value={order.hallNo} />
-            <Field label="Stall Size" value={order.stallSize} />
-            <Field label="No. of Sides Open" value={order.sidesOpen} />
-            <Field label="Reception Counter" value={order.receptionCounter} />
-            <Field label="Round Table + Bar Stool" value={order.roundTableBarStool} />
-            <Field label="Closed Meeting Room" value={order.closedMeetingRoom} />
-            <Field label="Product Display Podiums" value={order.productDisplayPodiums} />
-            <Field label="Posters Required" value={order.postersRequired} />
-            <Field label="Brochure Stand" value={order.brochureStand} />
-            <Field label="Pantry / Storage Area" value={order.pantryStorageArea} />
-            <Field label="Plasma TV" value={order.plasmaTV} />
-            <Field label="Flooring Type" value={order.flooringType} />
-            <Field label="Color Scheme" value={order.colorScheme} />
+            <Field label="Project / Event Name" value={order.exhibitionName} />
+            <Field label="Reference / Unit No." value={order.stallNo} />
+            <Field label="Location / Wing" value={order.hallNo} />
+            <Field label="Scope / Dimensions" value={order.stallSize} />
+            <Field label="Configuration / Variants" value={order.sidesOpen} />
+            <Field label="Front Desk / Reception" value={order.receptionCounter} />
+            <Field label="Seating / Furniture" value={order.roundTableBarStool} />
+            <Field label="Meeting / Discussion Space" value={order.closedMeetingRoom} />
+            <Field label="Display Units / Modules" value={order.productDisplayPodiums} />
+            <Field label="Print / Visual Collateral" value={order.postersRequired} />
+            <Field label="Brochures / Collateral" value={order.brochureStand} />
+            <Field label="Storage / Utility Area" value={order.pantryStorageArea} />
+            <Field label="Display Screen / AV" value={order.plasmaTV} />
+            <Field label="Finish / Material Type" value={order.flooringType} />
+            <Field label="Brand / Color Theme" value={order.colorScheme} />
             <Field label="Approx. Budget (Rs. Lacs)" value={order.approxBudget} />
           </div>
           {order.productNature && <Field label="Nature / Specifications of Products" value={order.productNature} />}
@@ -395,7 +395,7 @@ const DesignPage = () => {
               🎨 Design Orders
             </h1>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
-              Manage stall design requirements from the sales team
+              Manage project design requirements from the sales team
             </p>
           </div>
           <button className="btn btn-outline btn-sm" onClick={fetchOrders}><RiRefreshLine /> Refresh</button>
@@ -790,7 +790,7 @@ const DesignPage = () => {
                 className="btn btn-primary"
                 onClick={handleSaveAssignment}
                 disabled={savingAssign || (selectedDesignerId && !(assigningOrder.requirementDocUrl || assigningOrder.referenceImageUrl || assignDocFile))}
-                title={(selectedDesignerId && !(assigningOrder.requirementDocUrl || assigningOrder.referenceImageUrl || assignDocFile)) ? 'Requirment doc upload pannunga' : 'Save Assignment'}
+                title={(selectedDesignerId && !(assigningOrder.requirementDocUrl || assigningOrder.referenceImageUrl || assignDocFile)) ? 'Please upload a requirement document first' : 'Save Assignment'}
               >
                 {savingAssign ? 'Saving...' : 'Save Assignment'}
               </button>

@@ -605,7 +605,7 @@ const MoveToDesignModal = ({ lead, onClose, onDone }) => {
             <h2 style={{ fontWeight: 800, fontSize: '1.125rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 8 }}>
               🎨 Move to Design Team
             </h2>
-            <p style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', margin: 0, marginTop: 4 }}>Fill in the stall design requirements. Auto-filled from lead data where available.</p>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', margin: 0, marginTop: 4 }}>Fill in the project / design requirements. Auto-filled from lead data where available.</p>
           </div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: '1.25rem', display: 'flex' }}><RiCloseLine /></button>
         </div>
@@ -619,48 +619,48 @@ const MoveToDesignModal = ({ lead, onClose, onDone }) => {
             <MoveToDesignField label="Website" value={form.website} onChange={e => set('website', e.target.value)} placeholder="https://..." />
           </MoveToDesignRow>
           <MoveToDesignRow>
-            <MoveToDesignField label="Exhibition Name" value={form.exhibitionName} onChange={e => set('exhibitionName', e.target.value)} placeholder="e.g. MEDICALL 2026" />
+            <MoveToDesignField label="Project / Event Name" value={form.exhibitionName} onChange={e => set('exhibitionName', e.target.value)} placeholder="e.g. Q3 Product Launch / Campaign" />
             <div />
           </MoveToDesignRow>
 
-          {/* Section 2: Stall Info */}
-          <div style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 10, marginTop: 8 }}>Requirements for Stall Design</div>
+          {/* Section 2: Project Specs */}
+          <div style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 10, marginTop: 8 }}>Project & Deliverable Specifications</div>
           <MoveToDesignRow>
-            <MoveToDesignField label="Stall No." value={form.stallNo} onChange={e => set('stallNo', e.target.value)} />
-            <MoveToDesignField label="Hall No." value={form.hallNo} onChange={e => set('hallNo', e.target.value)} />
+            <MoveToDesignField label="Reference / Unit No." value={form.stallNo} onChange={e => set('stallNo', e.target.value)} placeholder="e.g. REF-102" />
+            <MoveToDesignField label="Location / Wing" value={form.hallNo} onChange={e => set('hallNo', e.target.value)} placeholder="e.g. Block A / Online" />
           </MoveToDesignRow>
           <MoveToDesignRow>
-            <MoveToDesignField label="Stall Size" value={form.stallSize} onChange={e => set('stallSize', e.target.value)} placeholder="e.g. 6m x 3m" />
-            <MoveToDesignField label="No. of Sides Open" value={form.sidesOpen} onChange={e => set('sidesOpen', e.target.value)} placeholder="e.g. 3 sides open" />
+            <MoveToDesignField label="Scope / Dimensions" value={form.stallSize} onChange={e => set('stallSize', e.target.value)} placeholder="e.g. Full Package / 6m x 3m" />
+            <MoveToDesignField label="Configuration / Variants" value={form.sidesOpen} onChange={e => set('sidesOpen', e.target.value)} placeholder="e.g. Standard / Custom" />
           </MoveToDesignRow>
           <MoveToDesignRow>
-            <MoveToDesignSelectField label="Reception Counter (y/n)" value={form.receptionCounter} onChange={e => set('receptionCounter', e.target.value)} options={['y', 'n']} />
-            <MoveToDesignField label="Round Table + Bar Stool (y/n + count)" value={form.roundTableBarStool} onChange={e => set('roundTableBarStool', e.target.value)} placeholder="e.g. y, 2" />
+            <MoveToDesignSelectField label="Reception / Front Desk Needed" value={form.receptionCounter} onChange={e => set('receptionCounter', e.target.value)} options={['y', 'n']} />
+            <MoveToDesignField label="Seating / Furniture Notes" value={form.roundTableBarStool} onChange={e => set('roundTableBarStool', e.target.value)} placeholder="e.g. Optional, quantity" />
           </MoveToDesignRow>
           <MoveToDesignRow>
-            <MoveToDesignField label="Closed Meeting Room (y/n + count)" value={form.closedMeetingRoom} onChange={e => set('closedMeetingRoom', e.target.value)} placeholder="e.g. n" />
-            <MoveToDesignSelectField label="Product Display Podiums (y/n)" value={form.productDisplayPodiums} onChange={e => set('productDisplayPodiums', e.target.value)} options={['y', 'n', 'L-shaped podium', 'Other']} />
+            <MoveToDesignField label="Meeting / Discussion Space" value={form.closedMeetingRoom} onChange={e => set('closedMeetingRoom', e.target.value)} placeholder="e.g. y / n" />
+            <MoveToDesignSelectField label="Display Units / Modules" value={form.productDisplayPodiums} onChange={e => set('productDisplayPodiums', e.target.value)} options={['y', 'n', 'Custom', 'Other']} />
           </MoveToDesignRow>
 
           {/* Products */}
           <div style={{ marginBottom: 14 }}>
-            <label style={MODAL_LABEL_STYLE}>Nature / Specifications of Products to be Displayed</label>
-            <textarea value={form.productNature} onChange={e => set('productNature', e.target.value)} rows={2} placeholder="Describe products..." style={{ ...MODAL_INPUT_STYLE, resize: 'vertical', minHeight: 60 }} />
+            <label style={MODAL_LABEL_STYLE}>Nature / Specifications of Deliverables</label>
+            <textarea value={form.productNature} onChange={e => set('productNature', e.target.value)} rows={2} placeholder="Describe requirements or deliverables..." style={{ ...MODAL_INPUT_STYLE, resize: 'vertical', minHeight: 60 }} />
           </div>
           <MoveToDesignRow>
-            <MoveToDesignField label="No. of Products / Dimensions" value={form.productsCount} onChange={e => set('productsCount', e.target.value)} placeholder="e.g. 10 items, 30x40cm each" />
-            <MoveToDesignSelectField label="Posters Required" value={form.postersRequired} onChange={e => set('postersRequired', e.target.value)} options={['Flex', 'Backlit', 'Sunboard', 'None']} />
+            <MoveToDesignField label="Item Count / Dimensions" value={form.productsCount} onChange={e => set('productsCount', e.target.value)} placeholder="e.g. 10 items / modules" />
+            <MoveToDesignSelectField label="Print / Visual Collateral" value={form.postersRequired} onChange={e => set('postersRequired', e.target.value)} options={['Flex', 'Backlit', 'Digital', 'None']} />
           </MoveToDesignRow>
           <MoveToDesignRow>
-            <MoveToDesignSelectField label="Brochure Stand (y/n)" value={form.brochureStand} onChange={e => set('brochureStand', e.target.value)} options={['y', 'n']} />
-            <MoveToDesignSelectField label="Pantry / Storage Area (y/n)" value={form.pantryStorageArea} onChange={e => set('pantryStorageArea', e.target.value)} options={['y', 'n']} />
+            <MoveToDesignSelectField label="Brochures / Collateral Stand" value={form.brochureStand} onChange={e => set('brochureStand', e.target.value)} options={['y', 'n']} />
+            <MoveToDesignSelectField label="Storage / Utility Area" value={form.pantryStorageArea} onChange={e => set('pantryStorageArea', e.target.value)} options={['y', 'n']} />
           </MoveToDesignRow>
           <MoveToDesignRow>
-            <MoveToDesignSelectField label="Plasma TV (y/n)" value={form.plasmaTV} onChange={e => set('plasmaTV', e.target.value)} options={['y', 'n']} />
-            <MoveToDesignSelectField label="Flooring Type" value={form.flooringType} onChange={e => set('flooringType', e.target.value)} options={['Carpet', 'Wooden Finish', 'Raised Platform', 'Other']} />
+            <MoveToDesignSelectField label="Display Screen / AV" value={form.plasmaTV} onChange={e => set('plasmaTV', e.target.value)} options={['y', 'n']} />
+            <MoveToDesignSelectField label="Finish / Material Type" value={form.flooringType} onChange={e => set('flooringType', e.target.value)} options={['Standard', 'Premium Finish', 'Custom', 'Other']} />
           </MoveToDesignRow>
           <MoveToDesignRow>
-            <MoveToDesignField label="Color Scheme" value={form.colorScheme} onChange={e => set('colorScheme', e.target.value)} placeholder="e.g. Logo colors" />
+            <MoveToDesignField label="Brand / Color Theme" value={form.colorScheme} onChange={e => set('colorScheme', e.target.value)} placeholder="e.g. Brand colors" />
             <MoveToDesignField label="Approx. Budget (Rs. Lacs)" value={form.approxBudget} onChange={e => set('approxBudget', e.target.value)} type="number" placeholder="e.g. 2.5" />
           </MoveToDesignRow>
 
@@ -701,7 +701,7 @@ const formatCurrency = (v) => {
 };
 
 // ── Lead Modal ──────────────────────────────────────────────────────────────
-const LeadModal = ({ lead, users, companies = [], defaultCompanyId = '', onClose, onSaved, canEditUploadDate, exposList = [], onExpoCreated, canSwitchCompany = false }) => {
+const LeadModal = ({ lead, users, companies = [], defaultCompanyId = '', onClose, onSaved, canEditUploadDate, exposList = [], onExpoCreated, canSwitchCompany = false, getTerm = (_, f) => f }) => {
   const initialCompanyId = lead?.companyId || (defaultCompanyId && defaultCompanyId !== 'all' ? defaultCompanyId : (companies[0]?.id || ''));
   const [form, setForm] = useState(lead ? {
     name: lead.name || '', companyName: lead.companyName || '', email: lead.email || '',
@@ -733,14 +733,14 @@ const LeadModal = ({ lead, users, companies = [], defaultCompanyId = '', onClose
 
   const handleCreateExpo = async () => {
     if (!newExpoName.trim()) {
-      return toast.error('Please enter an Expo name');
+      return toast.error(`Please enter a ${getTerm('sourceLabel', 'Campaign / Source')} name`);
     }
     setCreatingExpo(true);
     try {
       const res = await api.post('/expos', { name: newExpoName.trim() });
       if (res.data?.success && res.data.expo) {
         const created = res.data.expo;
-        toast.success(`Expo "${created.name}" created!`);
+        toast.success(`"${created.name}" created!`);
         if (onExpoCreated) onExpoCreated(created);
         setForm(p => ({
           ...p,
@@ -912,15 +912,15 @@ const LeadModal = ({ lead, users, companies = [], defaultCompanyId = '', onClose
               </div>
             )}
 
-            {/* Standard Expo Fields (shown if company has Design/Expo enabled or expoName is populated) */}
+            {/* Standard Source / Campaign Fields */}
             {(!selectedCompany || !Array.isArray(selectedCompany.enabledModules) || selectedCompany.enabledModules.includes('design') || form.expoName) && (
               <>
-                <div><label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>Expo Type</label>
-                  <input style={inputStyle} value={form.expoType} onChange={e => set('expoType', e.target.value)} placeholder="e.g. Social Media, Cold Call" /></div>
+                <div><label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>Source Type</label>
+                  <input style={inputStyle} value={form.expoType} onChange={e => set('expoType', e.target.value)} placeholder="e.g. Social Media, Cold Call, Referral" /></div>
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                     <label style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-                      Expo Name <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(Master)</span>
+                      {getTerm('sourceLabel', 'Campaign / Source')} <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(Master)</span>
                     </label>
                     {!showNewExpo ? (
                       <button
@@ -936,7 +936,7 @@ const LeadModal = ({ lead, users, companies = [], defaultCompanyId = '', onClose
                           padding: 0
                         }}
                       >
-                        + Add New Expo
+                        + Add New
                       </button>
                     ) : (
                       <button
@@ -962,7 +962,7 @@ const LeadModal = ({ lead, users, companies = [], defaultCompanyId = '', onClose
                         style={{ ...inputStyle, flex: 1 }}
                         value={newExpoName}
                         onChange={e => setNewExpoName(e.target.value)}
-                        placeholder="Enter new expo name..."
+                        placeholder={`Enter new ${getTerm('sourceLabel', 'Campaign / Source')} name...`}
                         autoFocus
                         onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleCreateExpo(); } }}
                       />
@@ -1008,9 +1008,9 @@ const LeadModal = ({ lead, users, companies = [], defaultCompanyId = '', onClose
                         }
                       }}
                     >
-                      <option value="">-- Select Expo (Optional) --</option>
+                      <option value="">-- Select {getTerm('sourceLabel', 'Campaign / Source')} (Optional) --</option>
                       <option value="__ADD_NEW__" style={{ color: 'var(--accent)', fontWeight: 600 }}>
-                        ➕ + Add New Expo...
+                        ➕ + Add New...
                       </option>
                       {exposList.map(exp => (
                         <option key={exp.id} value={exp.id}>
@@ -1025,11 +1025,11 @@ const LeadModal = ({ lead, users, companies = [], defaultCompanyId = '', onClose
                     </select>
                   )}
                 </div>
-                <div><label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>Expo Mode</label>
+                <div><label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>Channel / Mode</label>
                   <input style={inputStyle} value={form.expoMode} onChange={e => set('expoMode', e.target.value)} placeholder="e.g. Online, Offline" /></div>
-                <div><label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>Expo Date <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(Optional)</span></label>
+                <div><label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>{getTerm('targetDateLabel', 'Target Date')} <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(Optional)</span></label>
                   <input style={inputStyle} type="date" value={form.expoDate} onChange={e => set('expoDate', e.target.value)} /></div>
-                <div><label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>Production Date <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(Optional)</span></label>
+                <div><label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>Delivery Date <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(Optional)</span></label>
                   <input style={inputStyle} type="date" value={form.productionDate} onChange={e => set('productionDate', e.target.value)} /></div>
               </>
             )}
@@ -1196,11 +1196,11 @@ const CompanyLeadStatusesModal = ({ companies, activeCompanyId, userCompanyId, o
   const handleAddStatus = (e) => {
     e.preventDefault();
     const label = newLabel.trim();
-    if (!label) return toast.error('Status name enter pannunga');
+    if (!label) return toast.error('Please enter a status name');
     const key = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-    if (!key) return toast.error('Valid status name enter pannunga');
+    if (!key) return toast.error('Please enter a valid status name');
     if (statuses.some(s => s.key === key)) {
-      return toast.error(`"${label}" status already irukku`);
+      return toast.error(`"${label}" status already exists`);
     }
     const pal = STATUS_DOT_PALETTE[newPaletteIdx] || STATUS_DOT_PALETTE[0];
     setStatuses(prev => [...prev, { key, label, dot: pal.dot, cls: pal.cls }]);
@@ -1238,7 +1238,7 @@ const CompanyLeadStatusesModal = ({ companies, activeCompanyId, userCompanyId, o
               <RiSettings4Line style={{ color: 'var(--accent)' }} /> Manage Lead Statuses (Per Company)
             </h2>
             <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: '2px 0 0' }}>
-              Oru oru company-kum custom statuses add / remove pannalam
+              Customize pipeline statuses independently for each company
             </p>
           </div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: '1.25rem' }}><RiCloseLine /></button>
@@ -1349,7 +1349,7 @@ const CompanyLeadStatusesModal = ({ companies, activeCompanyId, userCompanyId, o
 };
 
 // ── View Lead Modal ─────────────────────────────────────────────────────────
-const ViewLeadModal = ({ lead, companies = [], onClose }) => {
+const ViewLeadModal = ({ lead, companies = [], onClose, getTerm = (_, f) => f }) => {
   if (!lead) return null;
   const st = getLeadStatusConfig(lead.status, companies, lead.companyId);
   return (
@@ -1376,7 +1376,7 @@ const ViewLeadModal = ({ lead, companies = [], onClose }) => {
                 alignItems: 'center',
                 gap: 5
               }}>
-                {(lead.company?.name || '').toLowerCase().includes('axiino') ? '🚀' : '🏭'} {lead.company?.name || 'THE FIRST STEP SOLUTIONS'}
+                {(lead.company?.name || '').toLowerCase().includes('axiino') ? '🚀' : '🏢'} {lead.company?.name || 'Primary Workspace'}
               </span>
             </div>
           </div>
@@ -1409,11 +1409,11 @@ const ViewLeadModal = ({ lead, companies = [], onClose }) => {
           )}
           <div className="form-grid-2" style={{ gap: 12 }}>
             <div>
-              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginBottom: 2 }}>Expo Type</div>
+              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginBottom: 2 }}>Source Type</div>
               <div style={{ color: 'var(--text-primary)' }}>{lead.expoType || EXPO_LABELS[lead.expo] || lead.expo || '—'}</div>
             </div>
             <div>
-              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginBottom: 2 }}>Expo Name / Mode</div>
+              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginBottom: 2 }}>{getTerm('sourceLabel', 'Campaign / Source')} / Mode</div>
               <div style={{ color: 'var(--text-primary)' }}>{lead.expoName ? `${lead.expoName} ${lead.expoMode ? `(${lead.expoMode})` : ''}` : '—'}</div>
             </div>
           </div>
@@ -1437,13 +1437,13 @@ const ViewLeadModal = ({ lead, companies = [], onClose }) => {
             <div style={{ display: 'flex', gap: 16 }}>
               {lead.expoDate && (
                 <div>
-                  <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginBottom: 2 }}>Expo Date</div>
+                  <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginBottom: 2 }}>{getTerm('targetDateLabel', 'Target Date')}</div>
                   <div style={{ color: 'var(--info)', fontWeight: 700 }}>{lead.expoDate}</div>
                 </div>
               )}
               {lead.productionDate && (
                 <div>
-                  <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginBottom: 2 }}>Production Date</div>
+                  <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginBottom: 2 }}>Delivery Date</div>
                   <div style={{ color: 'var(--accent)', fontWeight: 700 }}>{lead.productionDate}</div>
                 </div>
               )}
@@ -2254,16 +2254,16 @@ const LeadsPage = () => {
                 transition: 'var(--transition)'
               }}
             >
-              <option value="">All Expos & Sources</option>
+              <option value="">All Sources & Campaigns</option>
               {exposList.length > 0 && (
-                <optgroup label="Expos (Master)">
+                <optgroup label={`${getTerm('sourceLabel', 'Campaigns')} (Master)`}>
                   {exposList.map(exp => (
                     <option key={exp.id} value={exp.name}>{exp.name}</option>
                   ))}
                 </optgroup>
               )}
               {expoNamesList.filter(n => !exposList.some(x => x.name.toLowerCase() === n.toLowerCase())).length > 0 && (
-                <optgroup label="Other Expos">
+                <optgroup label="Other Campaigns">
                   {expoNamesList
                     .filter(n => !exposList.some(x => x.name.toLowerCase() === n.toLowerCase()))
                     .map(name => (
@@ -2284,7 +2284,7 @@ const LeadsPage = () => {
               <button
                 type="button"
                 onClick={() => { setExpoNameFilter(''); setPage(1); }}
-                title="Clear Expo filter"
+                title="Clear source filter"
                 style={{
                   position: 'absolute',
                   right: 10,
@@ -2869,8 +2869,8 @@ const LeadsPage = () => {
                         <div style={{ fontSize: '0.8125rem' }}>
                           {lead.lastContactedDate && <div style={{ color: 'var(--text-secondary)' }}>Last: {lead.lastContactedDate}</div>}
                           {lead.nextFollowUp && <div style={{ color: 'var(--warning)', fontWeight: 600 }}>Next: {lead.nextFollowUp}</div>}
-                          {lead.expoDate && <div style={{ color: 'var(--info)', fontSize: '0.72rem', fontWeight: 600 }}>Expo: {lead.expoDate}</div>}
-                          {lead.productionDate && <div style={{ color: 'var(--accent)', fontSize: '0.72rem', fontWeight: 600 }}>Prod: {lead.productionDate}</div>}
+                          {lead.expoDate && <div style={{ color: 'var(--info)', fontSize: '0.72rem', fontWeight: 600 }}>Target: {lead.expoDate}</div>}
+                          {lead.productionDate && <div style={{ color: 'var(--accent)', fontSize: '0.72rem', fontWeight: 600 }}>Delivery: {lead.productionDate}</div>}
                           {!lead.lastContactedDate && !lead.nextFollowUp && <span style={{ color: 'var(--text-muted)' }}>—</span>}
                         </div>
                       </td>
@@ -3011,6 +3011,8 @@ const LeadsPage = () => {
           companies={companies}
           defaultCompanyId={companyFilter}
           canEditUploadDate={canEditUploadDate}
+          canSwitchCompany={canSwitchCompany}
+          getTerm={getTerm}
           exposList={exposList}
           onExpoCreated={(newExpo) => {
             setExposList(prev => [newExpo, ...prev.filter(x => x.id !== newExpo.id)]);
@@ -3044,7 +3046,7 @@ const LeadsPage = () => {
         />
       )}
       {showUpload && <BulkUploadModal onClose={() => setShowUpload(false)} onDone={fetchLeads} />}
-      {viewLead && <ViewLeadModal lead={viewLead} companies={companies} onClose={() => setViewLead(null)} />}
+      {viewLead && <ViewLeadModal lead={viewLead} companies={companies} getTerm={getTerm} onClose={() => setViewLead(null)} />}
       {designLead && <MoveToDesignModal lead={designLead} onClose={() => setDesignLead(null)} onDone={fetchLeads} />}
       {quoteValueModalLead && (
         <QuoteValueModal

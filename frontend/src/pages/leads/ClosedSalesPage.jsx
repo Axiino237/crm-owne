@@ -1264,7 +1264,7 @@ const ClosedSalesPage = () => {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                   <div className="form-group" style={{ margin: 0 }}>
                     <label className="form-label" style={{ fontWeight: 600 }}>
-                      Expo Date <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(Optional)</span>
+                      {getTerm('targetDateLabel', 'Target Date')} <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(Optional)</span>
                     </label>
                     <input
                       type="date"
@@ -1276,7 +1276,7 @@ const ClosedSalesPage = () => {
                   </div>
                   <div className="form-group" style={{ margin: 0 }}>
                     <label className="form-label" style={{ fontWeight: 600 }}>
-                      Production Date <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(Optional)</span>
+                      Delivery / Completion Date <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(Optional)</span>
                     </label>
                     <input
                       type="date"

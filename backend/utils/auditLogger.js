@@ -14,6 +14,7 @@ const logAction = async (req, action, module, targetId = null, targetName = null
 
     await AuditLog.create({
       userId,
+      organizationId: req.user?.organizationId || null,
       userName,
       userEmail,
       action,

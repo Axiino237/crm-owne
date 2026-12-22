@@ -210,33 +210,33 @@ const ModelDetailDrawer = ({ order, onClose }) => {
             </div>
           </div>
 
-          {/* Stall Details */}
+          {/* Project Details */}
           <div style={{ marginBottom: 20 }}>
-            <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 12 }}>Stall Information</div>
+            <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 12 }}>Project Information</div>
             <div className="form-grid-2" style={{ gap: '0 20px' }}>
-              <Field label="Exhibition" value={order.exhibitionName} icon={<RiCalendarLine />} />
-              <Field label="Stall No." value={order.stallNo} icon={<RiPaletteLine />} />
-              <Field label="Hall No." value={order.hallNo} icon={<RiBuilding2Line />} />
-              <Field label="Stall Size" value={order.stallSize} icon={<RiBuilding2Line />} />
-              <Field label="Sides Open" value={order.sidesOpen} />
-              <Field label="Flooring Type" value={order.flooringType} />
-              <Field label="Color Scheme" value={order.colorScheme} />
+              <Field label="Project / Event" value={order.exhibitionName} icon={<RiCalendarLine />} />
+              <Field label="Reference / Unit No." value={order.stallNo} icon={<RiPaletteLine />} />
+              <Field label="Location / Wing" value={order.hallNo} icon={<RiBuilding2Line />} />
+              <Field label="Scope / Dimensions" value={order.stallSize} icon={<RiBuilding2Line />} />
+              <Field label="Configuration" value={order.sidesOpen} />
+              <Field label="Finish / Material" value={order.flooringType} />
+              <Field label="Brand Theme" value={order.colorScheme} />
               <Field label="Budget (Lacs)" value={order.approxBudget ? `₹${order.approxBudget} L` : null} />
             </div>
           </div>
 
-          {/* Furniture Details */}
+          {/* Deliverables Details */}
           <div style={{ marginBottom: 20 }}>
-            <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 12 }}>Stall Furniture & Fixtures</div>
+            <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 12 }}>Deliverables & Fixtures</div>
             <div className="form-grid-2" style={{ gap: '0 20px' }}>
-              <Field label="Reception Counter" value={order.receptionCounter} />
-              <Field label="Round Table + Bar Stool" value={order.roundTableBarStool} />
-              <Field label="Closed Meeting Room" value={order.closedMeetingRoom} />
-              <Field label="Product Display Podiums" value={order.productDisplayPodiums} />
-              <Field label="Plasma TV" value={order.plasmaTV} />
-              <Field label="Posters Required" value={order.postersRequired} />
+              <Field label="Front Desk / Reception" value={order.receptionCounter} />
+              <Field label="Seating / Furniture" value={order.roundTableBarStool} />
+              <Field label="Meeting Space" value={order.closedMeetingRoom} />
+              <Field label="Display Units / Modules" value={order.productDisplayPodiums} />
+              <Field label="Display Screen / AV" value={order.plasmaTV} />
+              <Field label="Print / Collateral" value={order.postersRequired} />
               <Field label="Brochure Stand" value={order.brochureStand} />
-              <Field label="Pantry / Storage Area" value={order.pantryStorageArea} />
+              <Field label="Storage / Utility Area" value={order.pantryStorageArea} />
             </div>
           </div>
 
@@ -329,7 +329,7 @@ const CompletedModelsPage = () => {
             <span style={{ background: 'rgba(16,185,129,0.15)', padding: '6px 10px', borderRadius: 10, color: '#10b981' }}>✅</span>
             Completed Design Models
           </h1>
-          <p className="page-subtitle">View all completed stall designs with model files</p>
+          <p className="page-subtitle">View all completed project designs with deliverable files</p>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <button className="btn btn-outline" onClick={fetchOrders} disabled={loading} title="Refresh">
@@ -376,11 +376,11 @@ const CompletedModelsPage = () => {
         </div>
       </div>
 
-      {/* Search & Filters (Expo + Designer) */}
+      {/* Search & Filters (Project + Assignee) */}
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 16 }}>
         <input
           type="text"
-          placeholder="Search by company, exhibition, client or designer..."
+          placeholder="Search by company, project, client or assignee..."
           value={search}
           onChange={e => setSearch(e.target.value)}
           style={{
@@ -401,7 +401,7 @@ const CompletedModelsPage = () => {
             color: 'var(--text-primary)', fontSize: '0.875rem', outline: 'none', cursor: 'pointer'
           }}
         >
-          <option value="">All Expos ({uniqueExpos.length})</option>
+          <option value="">All Projects ({uniqueExpos.length})</option>
           {uniqueExpos.map(ex => (
             <option key={ex} value={ex}>{ex}</option>
           ))}

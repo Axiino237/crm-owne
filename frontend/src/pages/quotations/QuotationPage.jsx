@@ -7,35 +7,22 @@ import {
 import AppLayout from '../../components/AppLayout';
 import { useAuth } from '../../context/AuthContext';
 import toast from 'react-hot-toast';
-import defaultLogoImg from '../../assets/qutation image.jpeg';
 
-const QUOTATION_STORAGE_KEY = 'crm_quotation_draft';
+const getQuotationStorageKey = (user) => {
+  const scope = user?.company?.id || user?.organization?.id || user?.id || 'default';
+  return `crm_quotation_draft_${scope}`;
+};
 
 // ── Default Quotation Line Items ─────────────────────────────────────────────
 const DEFAULT_ITEMS = [
-  { id: 1, description: 'Raised platform', qty: 1, unit: '23ft x 20ft - 460 sqft', rate: 34500, discount: 0 },
-  { id: 2, description: 'Pergolo flooring', qty: 1, unit: '23ft x 20ft - 460 sqft', rate: 55200, discount: 0 },
-  { id: 3, description: 'Backwall - Woodenply framing with flex finish', qty: 1, unit: '20ft x 8ft - 160 sqft', rate: 22400, discount: 0 },
-  { id: 4, description: 'Front & side fascia structure along with supporting structure', qty: 1, unit: '', rate: 48000, discount: 0 },
-  { id: 5, description: 'Double sided backlit posters on left & right side along with supporting structure', qty: 1, unit: '2.5ft x 4ft - 2 nos', rate: 40000, discount: 0 },
-  { id: 6, description: 'Double sided backlit posters on front side along with supporting structure', qty: 1, unit: '2.5ft x 4ft - 2 nos', rate: 20000, discount: 0 },
-  { id: 7, description: 'Backlit posters on backwall', qty: 1, unit: '2.5ft x 4ft - 2 nos', rate: 15000, discount: 0 },
-  { id: 8, description: 'Pelmet on backwall & sidewall with paint finish', qty: 1, unit: '', rate: 12000, discount: 0 },
-  { id: 9, description: 'LED Tv for 3 days', qty: 1, unit: '55 inches - 2nos', rate: 21000, discount: 0 },
-  { id: 10, description: 'Reception table with bar stool', qty: 1, unit: '', rate: 9500, discount: 0 },
-  { id: 11, description: 'Double Seater sofa with tpa', qty: 1, unit: '3 nos', rate: 18000, discount: 0 },
-  { id: 12, description: 'Round Table', qty: 1, unit: '2 nos', rate: 5850, discount: 0 },
-  { id: 13, description: 'Chair', qty: 1, unit: '8 nos', rate: 3600, discount: 0 },
-  { id: 14, description: 'Printing charges - Logos & posters', qty: 1, unit: '', rate: 22000, discount: 0 },
-  { id: 15, description: 'Electrical & lighting charges', qty: 1, unit: '', rate: 26000, discount: 0 },
-  { id: 16, description: 'Profile lightings', qty: 1, unit: '', rate: 14500, discount: 0 },
-  { id: 17, description: 'Transportation charges', qty: 1, unit: '', rate: 6000, discount: 0 }
+  { id: 1, description: 'Consulting & Implementation Services', qty: 1, unit: 'project', rate: 25000, discount: 0 },
+  { id: 2, description: 'Annual Maintenance & Support', qty: 1, unit: 'year', rate: 10000, discount: 0 }
 ];
 
 // ── Read Saved Draft from localStorage ───────────────────────────────────────
-const getSavedDraft = () => {
+const getSavedDraft = (storageKey) => {
   try {
-    const raw = typeof window !== 'undefined' ? localStorage.getItem(QUOTATION_STORAGE_KEY) : null;
+    const raw = typeof window !== 'undefined' ? localStorage.getItem(storageKey) : null;
     if (raw) return JSON.parse(raw);
   } catch (e) {
     console.warn('[Quotation] Failed to load saved draft:', e);
@@ -83,17 +70,18 @@ const QuotationPage = () => {
   const canExport = hasPermission('quotations', 'quotations-list', 'canCreate') ||
     hasPermission('quotations', 'quotation-export', 'canCreate');
 
-  // Load existing draft from localStorage
-  const savedDraft = useRef(getSavedDraft()).current;
+  // Load existing draft from localStorage (scoped by company/org/user)
+  const storageKey = getQuotationStorageKey(user);
+  const savedDraft = useRef(getSavedDraft(storageKey)).current;
 
   // Company info
-  const [logo, setLogo] = useState(() => (savedDraft && savedDraft.logo !== undefined ? savedDraft.logo : defaultLogoImg));
-  const [companyName, setCompanyName] = useState(() => savedDraft?.companyName ?? 'The First Step Solutions');
-  const [companyAddress, setCompanyAddress] = useState(() => savedDraft?.companyAddress ?? 'Flat No. 27, 1st Street, Kothari Nagar,\nAnnai Sathya Nagar Main Road,\nRamapuram, Chennai 600089');
-  const [companyPhone, setCompanyPhone] = useState(() => savedDraft?.companyPhone ?? '+91 44 3153 6968, 9344983802');
-  const [companyEmail, setCompanyEmail] = useState(() => savedDraft?.companyEmail ?? 'hello@thefirststepsolutions.com');
-  const [companyGST, setCompanyGST] = useState(() => savedDraft?.companyGST ?? '33CBNPK3375G1ZJ');
-  const [companyWebsite, setCompanyWebsite] = useState(() => savedDraft?.companyWebsite ?? 'www.thefirststepsolutions.com');
+  const [logo, setLogo] = useState(() => (savedDraft && savedDraft.logo !== undefined ? savedDraft.logo : null));
+  const [companyName, setCompanyName] = useState(() => savedDraft?.companyName ?? user?.company?.name ?? user?.organization?.name ?? 'Your Company Name');
+  const [companyAddress, setCompanyAddress] = useState(() => savedDraft?.companyAddress ?? '');
+  const [companyPhone, setCompanyPhone] = useState(() => savedDraft?.companyPhone ?? user?.company?.phone ?? user?.organization?.phone ?? '');
+  const [companyEmail, setCompanyEmail] = useState(() => savedDraft?.companyEmail ?? user?.company?.email ?? user?.organization?.email ?? '');
+  const [companyGST, setCompanyGST] = useState(() => savedDraft?.companyGST ?? '');
+  const [companyWebsite, setCompanyWebsite] = useState(() => savedDraft?.companyWebsite ?? '');
 
   // Pre-fill tenant / company details ONLY if there is no saved draft
   useEffect(() => {
@@ -113,22 +101,22 @@ const QuotationPage = () => {
   }, [user, savedDraft]);
 
   // Client info
-  const [clientName, setClientName] = useState(() => savedDraft?.clientName ?? 'Dear Sir,');
-  const [clientCompany, setClientCompany] = useState(() => savedDraft?.clientCompany ?? 'M/s. IFAFEA');
-  const [clientAddress, setClientAddress] = useState(() => savedDraft?.clientAddress ?? 'India');
+  const [clientName, setClientName] = useState(() => savedDraft?.clientName ?? 'Dear Sir / Madam,');
+  const [clientCompany, setClientCompany] = useState(() => savedDraft?.clientCompany ?? '');
+  const [clientAddress, setClientAddress] = useState(() => savedDraft?.clientAddress ?? '');
   const [clientEmail, setClientEmail] = useState(() => savedDraft?.clientEmail ?? '');
   const [clientPhone, setClientPhone] = useState(() => savedDraft?.clientPhone ?? '');
 
   // Salutation and opening text
-  const [salutation, setSalutation] = useState(() => savedDraft?.salutation ?? 'Dear Sir,');
-  const [greetings, setGreetings] = useState(() => savedDraft?.greetings ?? 'Greetings and warm wishes for the season');
-  const [openingText, setOpeningText] = useState(() => savedDraft?.openingText ?? 'At the outset we thank you for the opportunity to organise our services to your esteemed organisation. In continuation to the discussions regarding the Seafood Bharat Expo 2026 at Chennai. We are pleased to present herewith our quote for the same.');
+  const [salutation, setSalutation] = useState(() => savedDraft?.salutation ?? 'Dear Sir / Madam,');
+  const [greetings, setGreetings] = useState(() => savedDraft?.greetings ?? 'Greetings and warm wishes');
+  const [openingText, setOpeningText] = useState(() => savedDraft?.openingText ?? 'Thank you for the opportunity to submit our proposal. Based on our recent discussions, we are pleased to present our quotation for your review.');
 
   // Bank details
-  const [bankName, setBankName] = useState(() => savedDraft?.bankName ?? 'Axis');
-  const [bankBranch, setBankBranch] = useState(() => savedDraft?.bankBranch ?? 'Chinmaya Nagar');
-  const [bankAccNo, setBankAccNo] = useState(() => savedDraft?.bankAccNo ?? '923020018036099');
-  const [bankIFSC, setBankIFSC] = useState(() => savedDraft?.bankIFSC ?? 'UTIB0003450');
+  const [bankName, setBankName] = useState(() => savedDraft?.bankName ?? '');
+  const [bankBranch, setBankBranch] = useState(() => savedDraft?.bankBranch ?? '');
+  const [bankAccNo, setBankAccNo] = useState(() => savedDraft?.bankAccNo ?? '');
+  const [bankIFSC, setBankIFSC] = useState(() => savedDraft?.bankIFSC ?? '');
   const [showBankDetails, setShowBankDetails] = useState(() => savedDraft?.showBankDetails ?? true);
 
   // Quotation meta
@@ -137,9 +125,9 @@ const QuotationPage = () => {
   const [validUntil, setValidUntil] = useState(() => savedDraft?.validUntil ?? validityStr());
   const [currency, setCurrency] = useState(() => savedDraft?.currency ?? 'INR');
   const [taxRate, setTaxRate] = useState(() => savedDraft?.taxRate ?? 18);
-  const [globalDiscount, setGlobalDiscount] = useState(() => savedDraft?.globalDiscount ?? 7.643);
-  const [notes, setNotes] = useState(() => savedDraft?.notes ?? 'Artwork (With high resolution CDR/AI) has to be provided by the client\nAll the materials are rented to the client.\nElectricity during the construction and Exhibition of the stall to be provided by the client');
-  const [terms, setTerms] = useState(() => savedDraft?.terms ?? '60% Payment has to be paid as an advance at the time of confirmation and remaining 40% of first day of exhibition.');
+  const [globalDiscount, setGlobalDiscount] = useState(() => savedDraft?.globalDiscount ?? 0);
+  const [notes, setNotes] = useState(() => savedDraft?.notes ?? 'All deliverables and timelines are subject to mutual project sign-off.\nApplicable taxes will be charged as per prevailing regulations.');
+  const [terms, setTerms] = useState(() => savedDraft?.terms ?? '50% advance upon order confirmation and remaining 50% upon project delivery / completion.');
 
   const [clientGST, setClientGST] = useState(() => savedDraft?.clientGST ?? '');
   const [clientRef, setClientRef] = useState(() => savedDraft?.clientRef ?? '');
@@ -227,12 +215,13 @@ const QuotationPage = () => {
         leftWidth,
         savedAt: new Date().toISOString()
       };
-      localStorage.setItem(QUOTATION_STORAGE_KEY, JSON.stringify(draftData));
+      localStorage.setItem(storageKey, JSON.stringify(draftData));
       setAutoSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
     } catch (err) {
       console.warn('[Quotation] Failed to auto-save to localStorage:', err);
     }
   }, [
+    storageKey,
     logo, companyName, companyAddress, companyPhone, companyEmail, companyGST, companyWebsite,
     clientName, clientCompany, clientAddress, clientEmail, clientPhone, clientGST, clientRef,
     salutation, greetings, openingText, bankName, bankBranch, bankAccNo, bankIFSC, showBankDetails,
@@ -244,39 +233,39 @@ const QuotationPage = () => {
   const handleResetToDefault = () => {
     if (window.confirm('Clear your local draft and reset all fields back to default template?')) {
       try {
-        localStorage.removeItem(QUOTATION_STORAGE_KEY);
+        localStorage.removeItem(storageKey);
       } catch (e) {}
 
-      setLogo(defaultLogoImg);
-      setCompanyName('The First Step Solutions');
-      setCompanyAddress('Flat No. 27, 1st Street, Kothari Nagar,\nAnnai Sathya Nagar Main Road,\nRamapuram, Chennai 600089');
-      setCompanyPhone('+91 44 3153 6968, 9344983802');
-      setCompanyEmail('hello@thefirststepsolutions.com');
-      setCompanyGST('33CBNPK3375G1ZJ');
-      setCompanyWebsite('www.thefirststepsolutions.com');
-      setClientName('Dear Sir,');
-      setClientCompany('M/s. IFAFEA');
-      setClientAddress('India');
+      setLogo(null);
+      setCompanyName(user?.company?.name || user?.organization?.name || 'Your Company Name');
+      setCompanyAddress('');
+      setCompanyPhone(user?.company?.phone || user?.organization?.phone || '');
+      setCompanyEmail(user?.company?.email || user?.organization?.email || '');
+      setCompanyGST('');
+      setCompanyWebsite('');
+      setClientName('Dear Sir / Madam,');
+      setClientCompany('');
+      setClientAddress('');
       setClientEmail('');
       setClientPhone('');
       setClientGST('');
       setClientRef('');
-      setSalutation('Dear Sir,');
-      setGreetings('Greetings and warm wishes for the season');
-      setOpeningText('At the outset we thank you for the opportunity to organise our services to your esteemed organisation. In continuation to the discussions regarding the Seafood Bharat Expo 2026 at Chennai. We are pleased to present herewith our quote for the same.');
-      setBankName('Axis');
-      setBankBranch('Chinmaya Nagar');
-      setBankAccNo('923020018036099');
-      setBankIFSC('UTIB0003450');
+      setSalutation('Dear Sir / Madam,');
+      setGreetings('Greetings and warm wishes');
+      setOpeningText('Thank you for the opportunity to submit our proposal. Based on our recent discussions, we are pleased to present our quotation for your review.');
+      setBankName('');
+      setBankBranch('');
+      setBankAccNo('');
+      setBankIFSC('');
       setShowBankDetails(true);
       setQuoteNo(`QT-${new Date().getFullYear()}-${String(Math.floor(Math.random() * 9000) + 1000)}`);
       setQuoteDate(todayStr());
       setValidUntil(validityStr());
       setCurrency('INR');
       setTaxRate(18);
-      setGlobalDiscount(7.643);
-      setNotes('Artwork (With high resolution CDR/AI) has to be provided by the client\nAll the materials are rented to the client.\nElectricity during the construction and Exhibition of the stall to be provided by the client');
-      setTerms('60% Payment has to be paid as an advance at the time of confirmation and remaining 40% of first day of exhibition.');
+      setGlobalDiscount(0);
+      setNotes('All deliverables and timelines are subject to mutual project sign-off.\nApplicable taxes will be charged as per prevailing regulations.');
+      setTerms('50% advance upon order confirmation and remaining 50% upon project delivery / completion.');
       setDocType('quotation');
       setItems(DEFAULT_ITEMS);
       setSignature(null);
@@ -1022,9 +1011,8 @@ const QuotationPage = () => {
                     <img src={logo} alt="Logo" style={{ maxHeight: 65, maxWidth: 180, objectFit: 'contain' }} />
                   ) : (
                   <div style={{ textAlign: 'center' }}>
-                      <div style={{ fontWeight: 900, fontSize: 18, color: '#0f172a', letterSpacing: '-0.5px' }}>The First Step</div>
-                      <div style={{ fontWeight: 700, fontSize: 12, color: '#4caf50', textTransform: 'uppercase', letterSpacing: '2px' }}>SOLUTIONS</div>
-                      <div style={{ fontSize: 8, color: '#64748b', marginTop: 2 }}>Ideas. Innovation. Impact.</div>
+                      <div style={{ fontWeight: 900, fontSize: 18, color: '#0f172a', letterSpacing: '-0.5px' }}>{companyName || 'Your Company Name'}</div>
+                      {companyWebsite && <div style={{ fontSize: 9, color: '#64748b', marginTop: 2 }}>{companyWebsite}</div>}
                     </div>
                   )}
                 </div>

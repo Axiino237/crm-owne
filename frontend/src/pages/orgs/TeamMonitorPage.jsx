@@ -171,7 +171,7 @@ const InspectWorkModal = ({ member, departmentId, allMembers, onClose, onReassig
                         {d.companyName} {d.exhibitionName && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>({d.exhibitionName})</span>}
                       </div>
                       <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: 3, display: 'flex', gap: 12 }}>
-                        <span>Stall: <strong>{d.stallSize || 'N/A'}</strong></span>
+                        <span>Scope: <strong>{d.stallSize || 'N/A'}</strong></span>
                         <span>Status: <strong style={{ textTransform: 'capitalize', color: 'var(--info)' }}>{d.status}</strong></span>
                         {d.approxBudget > 0 && <span>Budget: <strong>₹{Number(d.approxBudget).toLocaleString('en-IN')}</strong></span>}
                       </div>
