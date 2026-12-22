@@ -7,9 +7,20 @@ const { checkPermission } = require('../middleware/permission');
 
 router.use(protect);
 
+const ROLE_RANK = {
+  super_admin: 5,
+  org_admin: 4,
+  company_admin: 3,
+  dept_manager: 2,
+  user: 1
+};
+
+const getRoleRank = (level) => ROLE_RANK[level] || 1;
+const getCallerRank = (user) => (user?.isSuperAdmin ? 5 : getRoleRank(user?.role?.level));
+
 const isWithinCompanyScope = (req, targetUser) => {
   if (req.user.isSuperAdmin) return true;
-  if (req.user.role?.level !== 'company_admin') return true;
+  if (['super_admin', 'org_admin'].includes(req.user.role?.level)) return true;
   const callerCompIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
     ? req.user.companyIds
     : (req.user.companyId ? [req.user.companyId] : []);
@@ -53,7 +64,7 @@ router.get('/users', checkPermission('uam', 'users-list', 'canView'), async (req
           { companyIds: { [Op.contains]: [companyId] } }
         ]
       });
-    } else if (!isDirectorOrSuper && req.user.companyId && req.user.role?.level === 'company_admin') {
+    } else if (!isDirectorOrSuper && req.user.companyId) {
       andConditions.push({
         [Op.or]: [
           { companyId: req.user.companyId },
@@ -163,6 +174,10 @@ router.post('/users', checkPermission('uam', 'users-list', 'canCreate'), async (
     if (!name || !email || !password || !roleId)
       return res.status(400).json({ success: false, message: 'Name, email, password and role are required' });
 
+    if (String(password).length < 8 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/\d/.test(password) || !/[!@#$%^&*(),.?":{}|<>]/.test(password)) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 8 characters with uppercase, lowercase, digit, and special character' });
+    }
+
     const existing = await User.findOne({ where: { email: email.toLowerCase() } });
     if (existing) return res.status(400).json({ success: false, message: 'Email already registered' });
 
@@ -170,8 +185,8 @@ router.post('/users', checkPermission('uam', 'users-list', 'canCreate'), async (
     if (!role) return res.status(400).json({ success: false, message: 'Invalid role' });
     if (role.level === 'super_admin')
       return res.status(403).json({ success: false, message: 'Cannot create Super Admin via UAM' });
-    if (!req.user.isSuperAdmin && req.user.role?.level === 'company_admin' && role.level === 'org_admin') {
-      return res.status(403).json({ success: false, message: 'Company Admin cannot assign Organization Admin role' });
+    if (!req.user.isSuperAdmin && getRoleRank(role.level) >= getCallerRank(req.user)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Cannot assign a role equal to or higher than your own rank' });
     }
 
     const targetOrgId = req.user.isSuperAdmin ? (organizationId || null) : (req.user.organizationId || null);
@@ -203,15 +218,37 @@ router.post('/users', checkPermission('uam', 'users-list', 'canCreate'), async (
       : (resolvedCompanyIds[0] || companyId || null);
     const resolvedCompanyAccess = resolvedCompanyIds.length > 1 ? 'both' : (companyAccess || 'single');
 
-    // Validate managerId within same organization
+    if (resolvedCompanyIds.length > 0 && targetOrgId) {
+      const validComps = await Company.count({ where: { id: { [Op.in]: resolvedCompanyIds }, organizationId: targetOrgId } });
+      if (validComps !== resolvedCompanyIds.length) {
+        return res.status(400).json({ success: false, message: 'One or more selected companies do not belong to the target organization' });
+      }
+    }
+    if (departmentId) {
+      const dept = await Department.findByPk(departmentId, { attributes: ['id', 'organizationId', 'companyId'] });
+      if (!dept || (targetOrgId && dept.organizationId !== targetOrgId)) {
+        return res.status(400).json({ success: false, message: 'Selected department does not belong to the target organization' });
+      }
+      if (isCompanyAdmin && dept.companyId && req.user.companyId && dept.companyId !== req.user.companyId) {
+        return res.status(403).json({ success: false, message: 'Company Admin cannot assign user to a department in another company' });
+      }
+    }
+
+    // Validate managerId within same organization (and company scope for company_admin)
     let validManagerId = null;
     if (managerId) {
       const mgr = await User.findByPk(managerId);
-      if (!mgr) {
-        return res.status(400).json({ success: false, message: 'Assigned manager not found' });
+      if (!mgr || mgr.isSuperAdmin) {
+        return res.status(400).json({ success: false, message: 'Assigned manager not found or invalid' });
       }
-      if (targetOrgId && mgr.organizationId && mgr.organizationId !== targetOrgId) {
+      if (targetOrgId && mgr.organizationId !== targetOrgId) {
         return res.status(400).json({ success: false, message: 'Assigned manager must belong to the same organization' });
+      }
+      if (isCompanyAdmin && req.user.companyId) {
+        const mgrComps = Array.isArray(mgr.companyIds) && mgr.companyIds.length > 0 ? mgr.companyIds : (mgr.companyId ? [mgr.companyId] : []);
+        if (!mgrComps.includes(req.user.companyId)) {
+          return res.status(403).json({ success: false, message: 'Company Admin cannot assign a manager from another company' });
+        }
       }
       validManagerId = mgr.id;
     }
@@ -264,9 +301,12 @@ router.post('/users', checkPermission('uam', 'users-list', 'canCreate'), async (
 // PUT /api/uam/users/:id
 router.put('/users/:id', checkPermission('uam', 'users-list', 'canEdit'), async (req, res) => {
   try {
-    const user = await User.findByPk(req.params.id);
+    const user = await User.findByPk(req.params.id, { include: [{ model: Role, as: 'role', attributes: ['id', 'level'] }] });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
     if (user.isSuperAdmin) return res.status(403).json({ success: false, message: 'Cannot edit Super Admin' });
+    if (!req.user.isSuperAdmin && getRoleRank(user.role?.level) >= getCallerRank(req.user)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Cannot edit a user with equal or higher role rank' });
+    }
 
     if (!req.user.isSuperAdmin && (!req.user.organizationId || user.organizationId !== req.user.organizationId)) {
       return res.status(403).json({ success: false, message: 'Access denied: You cannot edit users from another organization' });
@@ -297,8 +337,8 @@ router.put('/users/:id', checkPermission('uam', 'users-list', 'canEdit'), async 
       if (role.level === 'super_admin' && !req.user.isSuperAdmin) {
         return res.status(403).json({ success: false, message: 'Only Super Admin can assign a Super Admin role' });
       }
-      if (!req.user.isSuperAdmin && req.user.role?.level === 'company_admin' && role.level === 'org_admin') {
-        return res.status(403).json({ success: false, message: 'Company Admin cannot assign Organization Admin role' });
+      if (!req.user.isSuperAdmin && getRoleRank(role.level) >= getCallerRank(req.user)) {
+        return res.status(403).json({ success: false, message: 'Access denied: Cannot assign a role equal to or higher than your own rank' });
       }
       if (!req.user.isSuperAdmin && role.organizationId && role.organizationId !== req.user.organizationId) {
         return res.status(403).json({ success: false, message: 'Role belongs to another organization' });
@@ -327,19 +367,44 @@ router.put('/users/:id', checkPermission('uam', 'users-list', 'canEdit'), async 
       }
     }
 
+    const effectiveOrgId = (req.user.isSuperAdmin && organizationId !== undefined) ? (organizationId || null) : user.organizationId;
+
     if (companyIds !== undefined) {
       const nextCompanyIds = Array.isArray(companyIds) ? Array.from(new Set(companyIds.filter(Boolean))) : (companyId ? [companyId] : []);
+      if (nextCompanyIds.length > 0 && effectiveOrgId) {
+        const validComps = await Company.count({ where: { id: { [Op.in]: nextCompanyIds }, organizationId: effectiveOrgId } });
+        if (validComps !== nextCompanyIds.length) {
+          return res.status(400).json({ success: false, message: 'One or more selected companies do not belong to the target organization' });
+        }
+      }
       updates.companyIds = nextCompanyIds;
       updates.companyId = nextCompanyIds[0] || null;
       updates.companyAccess = nextCompanyIds.length > 1 ? 'both' : (nextCompanyIds.length === 1 ? 'single' : (companyAccess || 'single'));
     } else if (companyId !== undefined) {
+      if (companyId && effectiveOrgId) {
+        const validComp = await Company.findOne({ where: { id: companyId, organizationId: effectiveOrgId }, attributes: ['id'] });
+        if (!validComp) {
+          return res.status(400).json({ success: false, message: 'Selected company does not belong to the target organization' });
+        }
+      }
       updates.companyId = companyId || null;
       updates.companyIds = companyId ? [companyId] : [];
       if (companyAccess !== undefined) updates.companyAccess = companyAccess === 'both' ? 'both' : 'single';
     } else if (companyAccess !== undefined) {
       updates.companyAccess = companyAccess === 'both' ? 'both' : 'single';
     }
-    if (departmentId !== undefined) updates.departmentId = departmentId || null;
+    if (departmentId !== undefined) {
+      if (departmentId) {
+        const dept = await Department.findByPk(departmentId, { attributes: ['id', 'organizationId', 'companyId'] });
+        if (!dept || (effectiveOrgId && dept.organizationId !== effectiveOrgId)) {
+          return res.status(400).json({ success: false, message: 'Selected department does not belong to the target organization' });
+        }
+        if (!req.user.isSuperAdmin && req.user.role?.level === 'company_admin' && dept.companyId && req.user.companyId && dept.companyId !== req.user.companyId) {
+          return res.status(403).json({ success: false, message: 'Company Admin cannot assign user to a department in another company' });
+        }
+      }
+      updates.departmentId = departmentId || null;
+    }
     if (isActive !== undefined) updates.isActive = isActive;
     if (attendanceRequired !== undefined) updates.attendanceRequired = Boolean(attendanceRequired);
     if (paidLeaves !== undefined) { const n = parseInt(paidLeaves, 10); updates.paidLeaves = paidLeaves === '' ? 0 : (Number.isFinite(n) ? Math.max(0, n) : 0); }
@@ -357,15 +422,44 @@ router.put('/users/:id', checkPermission('uam', 'users-list', 'canEdit'), async 
       }
       if (managerId) {
         const mgr = await User.findByPk(managerId);
-        if (!mgr) return res.status(400).json({ success: false, message: 'Assigned manager not found' });
-        const userOrg = updates.organizationId !== undefined ? updates.organizationId : user.organizationId;
-        if (userOrg && mgr.organizationId && mgr.organizationId !== userOrg) {
+        if (!mgr || mgr.isSuperAdmin) return res.status(400).json({ success: false, message: 'Assigned manager not found or invalid' });
+        if (effectiveOrgId && mgr.organizationId !== effectiveOrgId) {
           return res.status(400).json({ success: false, message: 'Assigned manager must belong to the same organization' });
+        }
+        if (!req.user.isSuperAdmin && req.user.role?.level === 'company_admin' && req.user.companyId) {
+          const mgrComps = Array.isArray(mgr.companyIds) && mgr.companyIds.length > 0 ? mgr.companyIds : (mgr.companyId ? [mgr.companyId] : []);
+          if (!mgrComps.includes(req.user.companyId)) {
+            return res.status(403).json({ success: false, message: 'Company Admin cannot assign a manager from another company' });
+          }
+        }
+        // Prevent circular manager chains (A -> B -> A)
+        let cursorId = mgr.managerId;
+        const visited = new Set([user.id, mgr.id]);
+        let hops = 0;
+        while (cursorId && hops < 20) {
+          if (visited.has(cursorId)) {
+            return res.status(400).json({ success: false, message: 'Circular manager hierarchy detected' });
+          }
+          visited.add(cursorId);
+          const ancestor = await User.findByPk(cursorId, { attributes: ['id', 'managerId'] });
+          cursorId = ancestor?.managerId || null;
+          hops++;
         }
         updates.managerId = mgr.id;
       } else {
         updates.managerId = null;
       }
+    }
+
+    // Revoke existing JWTs whenever role, active status, or org/company scope changes
+    const securityChanged =
+      (updates.roleId !== undefined && updates.roleId !== user.roleId) ||
+      (updates.isActive !== undefined && updates.isActive !== user.isActive) ||
+      (updates.organizationId !== undefined && updates.organizationId !== user.organizationId) ||
+      (updates.companyId !== undefined && updates.companyId !== user.companyId) ||
+      updates.companyIds !== undefined;
+    if (securityChanged) {
+      updates.tokenVersion = (user.tokenVersion || 0) + 1;
     }
 
     await user.update(updates);
@@ -429,10 +523,13 @@ router.patch('/users/:id/attendance-requirement', checkPermission('uam', 'users-
 // DELETE /api/uam/users/:id
 router.delete('/users/:id', checkPermission('uam', 'users-list', 'canDelete'), async (req, res) => {
   try {
-    const user = await User.findByPk(req.params.id);
+    const user = await User.findByPk(req.params.id, { include: [{ model: Role, as: 'role', attributes: ['id', 'level'] }] });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
     if (user.isSuperAdmin) return res.status(403).json({ success: false, message: 'Cannot delete Super Admin' });
     if (user.id === req.user.id) return res.status(400).json({ success: false, message: 'Cannot delete your own account' });
+    if (!req.user.isSuperAdmin && getRoleRank(user.role?.level) >= getCallerRank(req.user)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Cannot delete a user with equal or higher role rank' });
+    }
 
     if (!req.user.isSuperAdmin && (!req.user.organizationId || user.organizationId !== req.user.organizationId)) {
       return res.status(403).json({ success: false, message: 'Access denied: You cannot delete users from another organization' });

@@ -41,6 +41,7 @@ const HomeRedirect = () => {
 
 // Pages
 import LandingPage from './pages/LandingPage';
+import LegalPage from './pages/LegalPage';
 import PublicESignPage from './pages/PublicESignPage';
 import LoginPage from './pages/Login';
 import Dashboard from './pages/Dashboard';
@@ -54,6 +55,7 @@ import HierarchyPage from './pages/orgs/HierarchyPage';
 import OrgOverviewPage from './pages/orgs/OrgOverviewPage';
 import TeamMonitorPage from './pages/orgs/TeamMonitorPage';
 import LeadsPage from './pages/leads/LeadsPage';
+import InventoryPage from './pages/leads/InventoryPage';
 import LeadFieldsPage from './pages/leads/LeadFieldsPage';
 import QuotationPage from './pages/quotations/QuotationPage';
 import Unauthorized from './pages/Unauthorized';
@@ -98,8 +100,11 @@ const App = () => {
         <ErrorBoundary>
           <Routes>
           {/* Public Routes */}
-          <Route path="/" element={<LandingPage />} />
+          <Route path="/" element={<HomeRedirect />} />
           <Route path="/welcome" element={<LandingPage />} />
+          <Route path="/terms" element={<LegalPage type="terms" />} />
+          <Route path="/privacy" element={<LegalPage type="privacy" />} />
+          <Route path="/refund-policy" element={<LegalPage type="refund" />} />
           <Route path="/sign/:token" element={<PublicESignPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/unauthorized" element={<Unauthorized />} />
@@ -191,6 +196,13 @@ const App = () => {
           <Route path="/leads" element={
             <ProtectedRoute module="leads" screen="leads-list" action="canView">
               <LeadsPage />
+            </ProtectedRoute>
+          } />
+
+          {/* Real Estate & Builders Inventory */}
+          <Route path="/inventory" element={
+            <ProtectedRoute module="leads" screen="leads-list" action="canView">
+              <InventoryPage />
             </ProtectedRoute>
           } />
 

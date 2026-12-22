@@ -140,39 +140,40 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
         return;
       }
 
-      const orderRes = await api.post('/saas-admin/checkout/create-order', { planId, billingCycle });
-      const data = orderRes.data;
-      if (!data?.success || !data?.orderId) {
-        toast.error(data?.message || 'Unable to initiate payment');
+      const subRes = await api.post('/saas-admin/checkout/create-subscription', { planId, billingCycle });
+      const data = subRes.data;
+      if (!data?.success || !data?.subscriptionId) {
+        toast.error(data?.message || 'Unable to initiate autopay subscription');
         return;
       }
 
       await new Promise((resolve) => {
         const rzp = new window.Razorpay({
           key: data.keyId,
-          amount: data.amount,
-          currency: data.currency || 'INR',
+          subscription_id: data.subscriptionId,
           name: 'Axiino CRM',
-          description: `${data.planName} (${data.billingCycle}) — Incl. 18% GST`,
-          order_id: data.orderId,
+          description: data.withTrial
+            ? `${data.planName} (${data.billingCycle}) — 14-Day Free Trial Autopay (Charged after 14 days)`
+            : `${data.planName} (${data.billingCycle} Autopay) — Incl. 18% GST`,
           prefill: data.prefill || {},
           theme: { color: '#6366f1' },
           modal: { ondismiss: () => resolve() },
           handler: async (response) => {
             try {
-              const verifyRes = await api.post('/saas-admin/checkout/verify', {
-                razorpay_order_id: response.razorpay_order_id,
+              const verifyRes = await api.post('/saas-admin/checkout/verify-subscription', {
+                razorpay_subscription_id: response.razorpay_subscription_id,
                 razorpay_payment_id: response.razorpay_payment_id,
                 razorpay_signature: response.razorpay_signature,
                 planId,
-                billingCycle
+                billingCycle,
+                withTrial: Boolean(data.withTrial)
               });
               if (verifyRes.data?.success) {
-                toast.success(verifyRes.data.message || 'Payment verified & plan activated!');
+                toast.success(verifyRes.data.message || 'Autopay activated!');
                 await loadData();
               }
             } catch (vErr) {
-              toast.error(vErr.response?.data?.message || 'Payment verification failed');
+              toast.error(vErr.response?.data?.message || 'Autopay verification failed');
             }
             resolve();
           }

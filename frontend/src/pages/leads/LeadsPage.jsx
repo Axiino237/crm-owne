@@ -167,7 +167,23 @@ const CompanyLeadFieldsModal = ({ companies, activeCompanyId, onClose, onUpdated
 
   const loadPreset = (type) => {
     let preset = [];
-    if (type === 'expo') {
+    if (type === 'real_estate') {
+      preset = [
+        { key: "unit_no", label: "Plot / Flat No.", type: "text", required: false, placeholder: "e.g. Tower B - 402" },
+        { key: "area_sqft", label: "Area (Sq.Ft)", type: "number", required: false, placeholder: "e.g. 1450" },
+        { key: "budget_range", label: "Budget Range", type: "select", options: ["Below ₹50L", "₹50L - ₹1Cr", "₹1Cr - ₹2Cr", "₹2Cr+"], required: false },
+        { key: "site_visit_date", label: "Preferred Site Visit Date", type: "date", required: false },
+        { key: "financing_type", label: "Funding / Loan Mode", type: "select", options: ["Self-Funded", "Home Loan Required", "Pre-Approved Loan"], required: false }
+      ];
+    } else if (type === 'builders') {
+      preset = [
+        { key: "project_site", label: "Site / Location", type: "text", required: false, placeholder: "e.g. OMR Phase 2" },
+        { key: "builtup_area", label: "Built-up Area (Sq.Ft)", type: "number", required: false, placeholder: "e.g. 12000" },
+        { key: "contract_type", label: "Contract Type", type: "select", options: ["Turnkey", "Labour + Material", "Design & Build", "PMC"], required: false },
+        { key: "boq_status", label: "BOQ Status", type: "select", options: ["Pending", "Draft Shared", "Approved"], required: false },
+        { key: "handover_target", label: "Target Handover Date", type: "date", required: false }
+      ];
+    } else if (type === 'expo') {
       preset = [
         { key: "expoName", label: "Exhibition / Expo Name", type: "text", required: false, placeholder: "e.g. Bakers Technology Fair" },
         { key: "expoDate", label: "Exhibition Date", type: "date", required: false },
@@ -195,7 +211,8 @@ const CompanyLeadFieldsModal = ({ companies, activeCompanyId, onClose, onUpdated
     }
     setJsonText(JSON.stringify(preset, null, 2));
     setParseError('');
-    toast.success(`Loaded ${type === 'expo' ? 'Exhibition / Stall' : 'Software / IT'} Preset!`);
+    const labels = { real_estate: 'Real Estate', builders: 'Builders & Construction', expo: 'Exhibition / Fabrication', software: 'Software / IT' };
+    toast.success(`Loaded ${labels[type] || 'Industry'} Preset!`);
   };
 
   const handleAddFieldVisual = (e) => {
@@ -303,15 +320,23 @@ const CompanyLeadFieldsModal = ({ companies, activeCompanyId, onClose, onUpdated
             </div>
 
             {/* Presets */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Load Template:</span>
               <button
                 type="button"
                 className="btn btn-xs btn-outline"
-                onClick={() => loadPreset('expo')}
-                title="Load Exhibition Stall schema"
+                onClick={() => loadPreset('real_estate')}
+                title="Load Real Estate & Property schema"
               >
-                🏭 Stall Schema
+                🏢 Real Estate
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                onClick={() => loadPreset('builders')}
+                title="Load Builders & Construction BOQ schema"
+              >
+                🏗️ Builders
               </button>
               <button
                 type="button"
@@ -319,7 +344,15 @@ const CompanyLeadFieldsModal = ({ companies, activeCompanyId, onClose, onUpdated
                 onClick={() => loadPreset('software')}
                 title="Load Software / IT schema"
               >
-                🚀 Software Schema
+                🚀 IT / SaaS
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                onClick={() => loadPreset('expo')}
+                title="Load Exhibition & Fabrication schema"
+              >
+                📐 Expo / Fab
               </button>
             </div>
           </div>
@@ -550,6 +583,13 @@ const MoveToDesignSelectField = ({ label, value, onChange, options }) => (
 
 // ── Move to Design Form ───────────────────────────────────────────────────────
 const MoveToDesignModal = ({ lead, onClose, onDone }) => {
+  const { user } = useAuth();
+  const industryType = lead?.company?.industryType || user?.company?.industryType || 'general';
+  const isFabrication = industryType === 'fabrication';
+  const isTech = industryType === 'tech';
+  const isConstruction = industryType === 'construction_builders';
+  const isRealEstate = industryType === 'real_estate';
+
   const [form, setForm] = useState({
     companyName: lead?.companyName || lead?.name || '',
     website: '',
@@ -619,28 +659,59 @@ const MoveToDesignModal = ({ lead, onClose, onDone }) => {
             <MoveToDesignField label="Website" value={form.website} onChange={e => set('website', e.target.value)} placeholder="https://..." />
           </MoveToDesignRow>
           <MoveToDesignRow>
-            <MoveToDesignField label="Project / Event Name" value={form.exhibitionName} onChange={e => set('exhibitionName', e.target.value)} placeholder="e.g. Q3 Product Launch / Campaign" />
+            <MoveToDesignField
+              label={isFabrication ? 'Exhibition / Expo Name' : isTech ? 'Sprint / Deliverable Name' : isConstruction ? 'Project / Site Name' : isRealEstate ? 'Property / Project Name' : 'Project / Deliverable Name'}
+              value={form.exhibitionName}
+              onChange={e => set('exhibitionName', e.target.value)}
+              placeholder={isTech ? 'e.g. Sprint 1 — MVP Portal' : isConstruction ? 'e.g. Villa Phase 2 BOQ' : 'e.g. Q3 Deliverable'}
+            />
             <div />
           </MoveToDesignRow>
 
-          {/* Section 2: Project Specs */}
-          <div style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 10, marginTop: 8 }}>Project & Deliverable Specifications</div>
+          {/* Section 2: Project Specs (adapted per industry) */}
+          <div style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 10, marginTop: 8 }}>
+            {isFabrication ? 'Stall & Fabrication Specifications' : isTech ? 'Technical Scope & Links' : isConstruction ? 'BOQ & Site Specifications' : isRealEstate ? 'Site Visit & Booking Specs' : 'Project & Deliverable Specifications'}
+          </div>
           <MoveToDesignRow>
-            <MoveToDesignField label="Reference / Unit No." value={form.stallNo} onChange={e => set('stallNo', e.target.value)} placeholder="e.g. REF-102" />
-            <MoveToDesignField label="Location / Wing" value={form.hallNo} onChange={e => set('hallNo', e.target.value)} placeholder="e.g. Block A / Online" />
+            <MoveToDesignField
+              label={isFabrication ? 'Stall No.' : isTech ? 'Repo / Demo Link' : isConstruction ? 'BOQ / Drawing Ref' : isRealEstate ? 'Unit / Plot No.' : 'Reference / Ticket No.'}
+              value={form.stallNo}
+              onChange={e => set('stallNo', e.target.value)}
+              placeholder={isTech ? 'https://github.com/...' : isConstruction ? 'e.g. BOQ-2026-04' : 'e.g. REF-102'}
+            />
+            <MoveToDesignField
+              label={isFabrication ? 'Hall No.' : isTech ? 'Target Platform / Env' : isConstruction ? 'Block / Floor' : isRealEstate ? 'Tower / Phase' : 'Location / Wing'}
+              value={form.hallNo}
+              onChange={e => set('hallNo', e.target.value)}
+              placeholder={isTech ? 'e.g. Web + iOS Staging' : isConstruction ? 'e.g. Block B, Floor 3' : 'e.g. Block A / Online'}
+            />
           </MoveToDesignRow>
           <MoveToDesignRow>
-            <MoveToDesignField label="Scope / Dimensions" value={form.stallSize} onChange={e => set('stallSize', e.target.value)} placeholder="e.g. Full Package / 6m x 3m" />
-            <MoveToDesignField label="Configuration / Variants" value={form.sidesOpen} onChange={e => set('sidesOpen', e.target.value)} placeholder="e.g. Standard / Custom" />
+            <MoveToDesignField
+              label={isFabrication ? 'Stall Size (Sqm)' : isTech ? 'Scope / Story Points' : isConstruction ? 'Built-up Area (Sqft)' : isRealEstate ? 'Configuration (BHK/Sqft)' : 'Scope / Dimensions'}
+              value={form.stallSize}
+              onChange={e => set('stallSize', e.target.value)}
+              placeholder={isFabrication ? 'e.g. 6m x 3m' : isTech ? 'e.g. Auth + Billing Module' : 'e.g. Full Package'}
+            />
+            <MoveToDesignField
+              label={isFabrication ? 'Sides Open' : isTech ? 'Tech Stack' : isConstruction ? 'Site Engineer' : isRealEstate ? 'Booking Docs Status' : 'Configuration / Variants'}
+              value={form.sidesOpen}
+              onChange={e => set('sidesOpen', e.target.value)}
+              placeholder={isTech ? 'e.g. React, Node, Postgres' : isConstruction ? 'e.g. Er. Karthik' : 'e.g. Standard / Custom'}
+            />
           </MoveToDesignRow>
-          <MoveToDesignRow>
-            <MoveToDesignSelectField label="Reception / Front Desk Needed" value={form.receptionCounter} onChange={e => set('receptionCounter', e.target.value)} options={['y', 'n']} />
-            <MoveToDesignField label="Seating / Furniture Notes" value={form.roundTableBarStool} onChange={e => set('roundTableBarStool', e.target.value)} placeholder="e.g. Optional, quantity" />
-          </MoveToDesignRow>
-          <MoveToDesignRow>
-            <MoveToDesignField label="Meeting / Discussion Space" value={form.closedMeetingRoom} onChange={e => set('closedMeetingRoom', e.target.value)} placeholder="e.g. y / n" />
-            <MoveToDesignSelectField label="Display Units / Modules" value={form.productDisplayPodiums} onChange={e => set('productDisplayPodiums', e.target.value)} options={['y', 'n', 'Custom', 'Other']} />
-          </MoveToDesignRow>
+          {isFabrication && (
+            <>
+              <MoveToDesignRow>
+                <MoveToDesignSelectField label="Reception Counter" value={form.receptionCounter} onChange={e => set('receptionCounter', e.target.value)} options={['y', 'n']} />
+                <MoveToDesignField label="Round Table & Bar Stool" value={form.roundTableBarStool} onChange={e => set('roundTableBarStool', e.target.value)} placeholder="e.g. 1 Table, 3 Stools" />
+              </MoveToDesignRow>
+              <MoveToDesignRow>
+                <MoveToDesignField label="Closed Meeting Room" value={form.closedMeetingRoom} onChange={e => set('closedMeetingRoom', e.target.value)} placeholder="e.g. y / n" />
+                <MoveToDesignSelectField label="Product Display Podiums" value={form.productDisplayPodiums} onChange={e => set('productDisplayPodiums', e.target.value)} options={['y', 'n', 'Custom', 'Other']} />
+              </MoveToDesignRow>
+            </>
+          )}
 
           {/* Products */}
           <div style={{ marginBottom: 14 }}>
@@ -1665,7 +1736,7 @@ const BulkUploadModal = ({ onClose, onDone }) => {
   };
 
   const downloadTemplate = () => {
-    const headers = 'Company Name,Contact Person,Email,Phone Number,Designation,Expo Type,Expo Name,Address,Assigned To,Status,Expo Mode,Last Contacted Date,Next Follow Up,Remarks,Alternate Phone';
+    const headers = 'Company Name,Contact Person,Email,Phone Number,Designation,Source Type,Source Name,Address,Assigned To,Status,Source Mode,Last Contacted Date,Next Follow Up,Remarks,Alternate Phone';
     const sample  = 'Acme Corp,John Doe,john@acme.com,9876543210,CEO,Social Media,Google Ads,123 Main St,admin@crm.com,new,Online,2026-06-30,2026-07-15,Looking for CRM options,9876543211';
     
     const csvContent = "\uFEFF" + [headers, sample].join("\n");
@@ -2699,7 +2770,7 @@ const LeadsPage = () => {
                 alignItems: 'center',
                 gap: 5
               }}>
-                Expo: {expoNameFilter}
+                {getTerm('sourceLabel', 'Source')}: {expoNameFilter}
                 <RiCloseLine style={{ cursor: 'pointer' }} onClick={() => { setExpoNameFilter(''); setPage(1); }} />
               </span>
             )}

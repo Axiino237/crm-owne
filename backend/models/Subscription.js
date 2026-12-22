@@ -43,6 +43,11 @@ const Subscription = sequelize.define('Subscription', {
   gatewaySubscriptionId: {
     type: DataTypes.STRING,
     allowNull: true
+  },
+  gatewayMandatePaymentId: {
+    type: DataTypes.STRING(120),
+    allowNull: true,
+    unique: true
   }
 }, {
   tableName: 'crm_subscriptions',

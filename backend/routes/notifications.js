@@ -3,6 +3,7 @@ const router = express.Router();
 const { protect } = require('../middleware/auth');
 const { PushSubscription } = require('../models');
 const { publicKey, sendPushToUser } = require('../utils/webPush');
+const { assertSafePushEndpoint } = require('../utils/urlValidator');
 
 /**
  * @route   GET /api/notifications/vapid-key
@@ -41,7 +42,7 @@ router.post('/subscribe', async (req, res) => {
     const { User } = require('../models');
     let decoded;
     try {
-      decoded = jwt.verify(token, process.env.JWT_SECRET);
+      decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
     } catch (jwtErr) {
       return res.status(200).json({
         success: false,
@@ -49,9 +50,12 @@ router.post('/subscribe', async (req, res) => {
         message: 'Token expired or invalid'
       });
     }
-    const activeUser = await User.findByPk(decoded.id, { attributes: ['id', 'isActive'] });
+    const activeUser = await User.findByPk(decoded.id, { attributes: ['id', 'isActive', 'organizationId'] });
     if (!activeUser || !activeUser.isActive) {
       return res.status(401).json({ success: false, message: 'Inactive or invalid user' });
+    }
+    if (!activeUser.organizationId) {
+      return res.status(403).json({ success: false, message: 'User has no organization context' });
     }
 
     const { endpoint, keys, userAgent, deviceType } = req.body;
@@ -63,15 +67,26 @@ router.post('/subscribe', async (req, res) => {
       });
     }
 
-    const userId = decoded.id;
+    // Validate push endpoint (P0: SSRF protection)
+    const endpointValidation = assertSafePushEndpoint(endpoint);
+    if (!endpointValidation.valid) {
+      return res.status(400).json({
+        success: false,
+        message: endpointValidation.error || 'Invalid push endpoint'
+      });
+    }
 
-    // Check if subscription for this endpoint already exists
-    let subscription = await PushSubscription.findOne({ where: { endpoint } });
+    const userId = decoded.id;
+    const organizationId = activeUser.organizationId;
+
+    // Check if subscription for this endpoint + user + org already exists
+    let subscription = await PushSubscription.findOne({ 
+      where: { endpoint, userId, organizationId } 
+    });
 
     if (subscription) {
-      // Update existing subscription with current user and keys
+      // Update existing subscription with current keys
       await subscription.update({
-        userId,
         p256dh: keys.p256dh,
         auth: keys.auth,
         userAgent: userAgent || req.headers['user-agent'] || 'Unknown Browser',
@@ -81,6 +96,7 @@ router.post('/subscribe', async (req, res) => {
       // Create new subscription
       subscription = await PushSubscription.create({
         userId,
+        organizationId,
         endpoint,
         p256dh: keys.p256dh,
         auth: keys.auth,
@@ -115,7 +131,8 @@ router.post('/unsubscribe', protect, async (req, res) => {
     await PushSubscription.destroy({
       where: {
         endpoint,
-        userId: req.user.id
+        userId: req.user.id,
+        organizationId: req.user.organizationId
       }
     });
 

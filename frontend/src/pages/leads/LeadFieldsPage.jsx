@@ -12,7 +12,36 @@ import api from '../../api/axios';
 import toast from 'react-hot-toast';
 
 const PRESET_SCHEMAS = {
-  expo: [
+  general: [
+    { key: "sourceChannel", label: "Lead Source", type: "select", options: ["Website", "Referral", "LinkedIn", "Cold Call", "WhatsApp", "Advertisement"], required: false },
+    { key: "requirementScope", label: "Requirement Summary", type: "textarea", required: false, placeholder: "Brief scope or customer need" },
+    { key: "budgetRange", label: "Estimated Budget", type: "text", required: false, placeholder: "e.g. ₹1,00,000" },
+    { key: "city", label: "City / Location", type: "text", required: false, placeholder: "e.g. Chennai, Bengaluru" }
+  ],
+  real_estate: [
+    { key: "projectType", label: "Property Type", type: "select", options: ["Apartment", "Villa", "Commercial", "Plot / Land", "Warehouse"], required: true },
+    { key: "configuration", label: "Configuration (BHK / Area)", type: "text", required: false, placeholder: "e.g. 3 BHK / 1800 Sqft" },
+    { key: "preferredLocation", label: "Preferred Location", type: "text", required: false, placeholder: "e.g. OMR, Anna Nagar" },
+    { key: "budgetRange", label: "Budget Range", type: "select", options: ["Below ₹50L", "₹50L - ₹1Cr", "₹1Cr - ₹2Cr", "₹2Cr+"], required: false },
+    { key: "siteVisitDate", label: "Preferred Site Visit Date", type: "date", required: false }
+  ],
+  matrimony: [
+    { key: "profileFor", label: "Profile Created For", type: "select", options: ["Self", "Son", "Daughter", "Sibling", "Relative"], required: true },
+    { key: "gender", label: "Gender", type: "select", options: ["Male", "Female"], required: false },
+    { key: "age", label: "Age", type: "number", required: false, placeholder: "e.g. 27" },
+    { key: "community", label: "Community / Religion", type: "text", required: false },
+    { key: "educationJob", label: "Education & Occupation", type: "text", required: false },
+    { key: "preferredCity", label: "Preferred Location", type: "text", required: false }
+  ],
+  tech: [
+    { key: "projectType", label: "Project Type", type: "select", options: ["Web Application", "Mobile App (iOS & Android)", "AI & Automation Solution", "Custom SaaS / CRM Platform", "E-Commerce", "UI/UX & Branding"], required: true },
+    { key: "techStack", label: "Preferred Tech Stack", type: "text", required: false, placeholder: "e.g. React / Next.js, Node.js, Python, Flutter" },
+    { key: "budgetRange", label: "Budget Range", type: "select", options: ["Below ₹50,000", "₹50,000 - ₹1,50,000", "₹1,50,000 - ₹5,00,000", "₹5,00,000 - ₹15,00,000", "₹15,00,000+"], required: false },
+    { key: "timeline", label: "Expected Timeline", type: "select", options: ["Immediate (1-2 weeks)", "1 Month", "2-3 Months", "Flexible"], required: false },
+    { key: "existingWebsite", label: "Existing Website / App URL", type: "text", required: false, placeholder: "https://example.com" },
+    { key: "requirementScope", label: "Requirements Scope", type: "textarea", required: false, placeholder: "Key modules, user roles, integrations needed..." }
+  ],
+  fabrication: [
     { key: "expoName", label: "Exhibition / Expo Name", type: "text", required: false, placeholder: "e.g. Bakers Technology Fair, Medicall" },
     { key: "expoDate", label: "Exhibition Date", type: "date", required: false },
     { key: "stallNo", label: "Stall Number", type: "text", required: false, placeholder: "e.g. Stall A-12" },
@@ -27,15 +56,58 @@ const PRESET_SCHEMAS = {
     { key: "alternatePhone", label: "Alternate Phone", type: "text", required: false, placeholder: "e.g. 98765 43210" },
     { key: "city", label: "Exhibition City / Venue", type: "text", required: false, placeholder: "e.g. Pragati Maidan, Delhi / BIEC Bengaluru" }
   ],
-  software: [
-    { key: "projectType", label: "Project Type", type: "select", options: ["Web Application", "Mobile App (iOS & Android)", "AI & Automation Solution", "Custom SaaS / CRM Platform", "E-Commerce", "UI/UX & Branding"], required: true },
-    { key: "techStack", label: "Preferred Tech Stack", type: "text", required: false, placeholder: "e.g. React / Next.js, Node.js, Python, Flutter" },
-    { key: "budgetRange", label: "Budget Range", type: "select", options: ["Below ₹50,000", "₹50,000 - ₹1,50,000", "₹1,50,000 - ₹5,00,000", "₹5,00,000 - ₹15,00,000", "₹15,00,000+"], required: false },
-    { key: "timeline", label: "Expected Timeline", type: "select", options: ["Immediate (1-2 weeks)", "1 Month", "2-3 Months", "Flexible"], required: false },
-    { key: "existingWebsite", label: "Existing Website / App URL", type: "text", required: false, placeholder: "https://example.com" },
-    { key: "requirementScope", label: "Requirements Scope", type: "textarea", required: false, placeholder: "Key modules, user roles, integrations needed..." }
+  healthcare: [
+    { key: "department", label: "Department / Specialty", type: "select", options: ["Dental", "Dermatology", "Cardiology", "Orthopedics", "Diagnostics", "General"], required: false },
+    { key: "visitMode", label: "Visit Mode", type: "select", options: ["Walk-in", "OPD Appointment", "Teleconsultation", "Home Visit"], required: false },
+    { key: "preferredDate", label: "Preferred Appointment Date", type: "date", required: false },
+    { key: "symptoms", label: "Symptoms / Treatment Needed", type: "textarea", required: false }
+  ],
+  construction_builders: [
+    { key: "projectType", label: "Construction Type", type: "select", options: ["Residential Villa", "Apartment Complex", "Commercial Building", "Interior Fit-out", "Industrial Shed"], required: true },
+    { key: "siteLocation", label: "Site Location", type: "text", required: false, placeholder: "City / Area" },
+    { key: "plotAreaSqft", label: "Built-up / Plot Area (Sqft)", type: "number", required: false, placeholder: "e.g. 2400" },
+    { key: "budgetRange", label: "Estimated Project Budget", type: "text", required: false, placeholder: "e.g. ₹45 Lakhs" },
+    { key: "boqStatus", label: "Drawing / BOQ Status", type: "select", options: ["Not Started", "Concept Ready", "BOQ Received", "Approved"], required: false }
+  ],
+  education_edtech: [
+    { key: "courseInterest", label: "Course / Program", type: "text", required: true, placeholder: "e.g. Full Stack Bootcamp, MBA Prep" },
+    { key: "studyMode", label: "Preferred Mode", type: "select", options: ["Online Live", "Offline Classroom", "Hybrid", "Self-Paced"], required: false },
+    { key: "qualification", label: "Current Qualification", type: "text", required: false },
+    { key: "demoDate", label: "Demo Class Date", type: "date", required: false }
+  ],
+  solar_energy: [
+    { key: "systemType", label: "System Type", type: "select", options: ["On-Grid", "Off-Grid", "Hybrid", "Commercial Rooftop"], required: true },
+    { key: "capacityKw", label: "Capacity (kW)", type: "number", required: false, placeholder: "e.g. 5" },
+    { key: "monthlyBill", label: "Avg Monthly Electricity Bill (₹)", type: "number", required: false },
+    { key: "subsidyEligible", label: "PM Surya Ghar Subsidy?", type: "select", options: ["Yes", "No", "Commercial (No Subsidy)"], required: false }
+  ],
+  automotive_dealership: [
+    { key: "vehicleModel", label: "Vehicle Model", type: "text", required: true, placeholder: "e.g. Creta SX, Nexon EV" },
+    { key: "fuelType", label: "Fuel / Variant", type: "select", options: ["Petrol", "Diesel", "EV", "Hybrid", "CNG"], required: false },
+    { key: "purchaseMode", label: "Purchase Mode", type: "select", options: ["Finance / Loan", "Full Cash", "Exchange + Loan", "Lease"], required: false },
+    { key: "testDriveDate", label: "Test Drive Date", type: "date", required: false }
+  ],
+  travel_hospitality: [
+    { key: "destination", label: "Destination", type: "text", required: true, placeholder: "e.g. Bali, Kashmir, Europe" },
+    { key: "travelDate", label: "Travel Start Date", type: "date", required: false },
+    { key: "paxCount", label: "No. of Travelers", type: "number", required: false, placeholder: "e.g. 4" },
+    { key: "tripType", label: "Package Type", type: "select", options: ["Family", "Honeymoon", "Corporate / MICE", "Group Tour", "Solo"], required: false }
+  ],
+  manufacturing_wholesale: [
+    { key: "productSku", label: "Product / SKU Category", type: "text", required: true, placeholder: "e.g. Corrugated Boxes, CNC Parts" },
+    { key: "orderQuantity", label: "Order Quantity / MOQ", type: "text", required: false, placeholder: "e.g. 5,000 units" },
+    { key: "deliveryLocation", label: "Delivery City / Port", type: "text", required: false },
+    { key: "gstNumber", label: "Buyer GSTIN", type: "text", required: false }
+  ],
+  finance_insurance: [
+    { key: "productType", label: "Product Type", type: "select", options: ["Home Loan", "Business Loan", "Term Life Insurance", "Health Insurance", "Mutual Funds / Wealth"], required: true },
+    { key: "ticketSize", label: "Loan / Cover Amount (₹)", type: "number", required: false },
+    { key: "employmentType", label: "Employment Type", type: "select", options: ["Salaried", "Self-Employed", "Business Owner"], required: false },
+    { key: "cibilBand", label: "Credit Score Band", type: "select", options: ["750+", "700-749", "Below 700", "New to Credit"], required: false }
   ]
 };
+PRESET_SCHEMAS.expo = PRESET_SCHEMAS.fabrication;
+PRESET_SCHEMAS.software = PRESET_SCHEMAS.tech;
 
 const INPUT_STYLE = {
   width: '100%',
@@ -174,10 +246,11 @@ const LeadFieldsPage = () => {
   };
 
   const loadPreset = (type) => {
+    if (!type) return;
     const preset = PRESET_SCHEMAS[type] || [];
     setJsonText(JSON.stringify(preset, null, 2));
     setParseError('');
-    toast.success(`Loaded ${type === 'expo' ? 'Exhibition / Stall' : 'Software / IT'} preset!`);
+    toast.success(`Loaded ${type.replace(/_/g, ' ')} preset (${preset.length} fields)!`);
   };
 
   const handleAddField = (e) => {
@@ -284,6 +357,28 @@ const LeadFieldsPage = () => {
 
           {/* Action Buttons */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <select
+              onChange={(e) => { if (e.target.value) { loadPreset(e.target.value); e.target.value = ''; } }}
+              defaultValue=""
+              className="btn btn-outline"
+              style={{ cursor: 'pointer', paddingRight: 12 }}
+              title="Load Industry Lead Fields Preset"
+            >
+              <option value="" disabled>⚡ Load Industry Preset...</option>
+              <option value="general">General B2B / Services</option>
+              <option value="fabrication">Expo / Stall Fabrication</option>
+              <option value="tech">Software / IT / Agency</option>
+              <option value="real_estate">Real Estate & Property</option>
+              <option value="construction_builders">Construction & Builders</option>
+              <option value="healthcare">Healthcare & Clinics</option>
+              <option value="education_edtech">Education & EdTech</option>
+              <option value="matrimony">Matrimony & Matchmaking</option>
+              <option value="solar_energy">Solar & Renewables</option>
+              <option value="automotive_dealership">Automotive Dealership</option>
+              <option value="travel_hospitality">Travel & Hospitality</option>
+              <option value="manufacturing_wholesale">Manufacturing & Wholesale</option>
+              <option value="finance_insurance">Finance & Insurance</option>
+            </select>
             <button
               onClick={handleFormatJson}
               className="btn btn-outline"

@@ -59,6 +59,10 @@ const DocumentSignature = sequelize.define('DocumentSignature', {
   signedIp: {
     type: DataTypes.STRING(80),
     allowNull: true
+  },
+  expiresAt: {
+    type: DataTypes.DATE,
+    allowNull: true
   }
 }, {
   tableName: 'crm_document_signatures',

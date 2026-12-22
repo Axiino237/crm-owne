@@ -140,8 +140,13 @@ router.put('/role/:roleId', adminOnly, checkPermission('permissions', 'permissio
       if (role.level === 'super_admin') {
         return res.status(403).json({ success: false, message: 'Access denied: Cannot modify Super Admin permissions' });
       }
-      if (req.user.role?.level === 'company_admin' && role.level === 'org_admin') {
-        return res.status(403).json({ success: false, message: 'Access denied: Company Admin cannot modify Organization Admin permissions' });
+      if (req.user.role?.level === 'company_admin') {
+        if (['org_admin', 'company_admin'].includes(role.level)) {
+          return res.status(403).json({ success: false, message: 'Access denied: Company Admin cannot modify Admin role permissions' });
+        }
+        if (!role.companyId || role.companyId !== req.user.companyId) {
+          return res.status(403).json({ success: false, message: 'Access denied: Company Admin can only modify roles scoped to their own company' });
+        }
       }
     }
 
@@ -156,7 +161,13 @@ router.put('/role/:roleId', adminOnly, checkPermission('permissions', 'permissio
       if (!req.user.isSuperAdmin && (p.module === 'organizations' || p.screen === 'saas-tenants' || p.screen === 'audit-logs-list')) {
         continue;
       }
-      if (isCompanyAdmin && (String(p.screen).endsWith('-all') || p.screen === 'saas-billing')) {
+      if (isCompanyAdmin && (
+        String(p.screen).endsWith('-all') ||
+        p.screen === 'saas-billing' ||
+        p.screen === 'permission-edit' ||
+        p.screen === 'role-edit' ||
+        p.screen === 'role-create'
+      )) {
         continue;
       }
       await Permission.upsert({

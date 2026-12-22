@@ -1,6 +1,7 @@
 const { DataTypes } = require('sequelize');
 const { sequelize } = require('../config/db');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 
 const User = sequelize.define('User', {
   id: {
@@ -62,6 +63,14 @@ const User = sequelize.define('User', {
   },
   resetOTP: DataTypes.STRING,
   resetOTPExpiry: DataTypes.DATE,
+  resetOTPAttempts: {
+    type: DataTypes.INTEGER,
+    defaultValue: 0
+  },
+  resetOTPLastSentAt: {
+    type: DataTypes.DATE,
+    allowNull: true
+  },
   resetOTPVerified: {
     type: DataTypes.BOOLEAN,
     defaultValue: false
@@ -109,6 +118,10 @@ const User = sequelize.define('User', {
   joiningDate: {
     type: DataTypes.DATEONLY,
     allowNull: true
+  },
+  tokenVersion: {
+    type: DataTypes.INTEGER,
+    defaultValue: 0
   }
 }, {
   tableName: 'crm_users',
@@ -119,11 +132,27 @@ const User = sequelize.define('User', {
         const salt = await bcrypt.genSalt(10);
         user.password = await bcrypt.hash(user.password, salt);
       }
+      // Hash reset OTP and token if provided
+      if (user.resetOTP) {
+        user.resetOTP = crypto.createHash('sha256').update(user.resetOTP).digest('hex');
+      }
+      if (user.resetToken) {
+        user.resetToken = crypto.createHash('sha256').update(user.resetToken).digest('hex');
+      }
     },
     beforeUpdate: async (user) => {
       if (user.changed('password')) {
         const salt = await bcrypt.genSalt(10);
         user.password = await bcrypt.hash(user.password, salt);
+        // Invalidate all existing tokens on password change
+        user.tokenVersion = (user.tokenVersion || 0) + 1;
+      }
+      // Hash reset OTP and token if changed
+      if (user.changed('resetOTP') && user.resetOTP) {
+        user.resetOTP = crypto.createHash('sha256').update(user.resetOTP).digest('hex');
+      }
+      if (user.changed('resetToken') && user.resetToken) {
+        user.resetToken = crypto.createHash('sha256').update(user.resetToken).digest('hex');
       }
     }
   }
@@ -131,6 +160,30 @@ const User = sequelize.define('User', {
 
 User.prototype.matchPassword = async function(enteredPassword) {
   return await bcrypt.compare(enteredPassword, this.password);
+};
+
+/**
+ * Verify reset OTP against stored hash (constant-time comparison)
+ */
+User.prototype.verifyResetOTP = function(otp) {
+  const hash = crypto.createHash('sha256').update(otp).digest('hex');
+  return crypto.timingSafeEqual(Buffer.from(this.resetOTP || ''), Buffer.from(hash));
+};
+
+/**
+ * Verify reset token against stored hash
+ */
+User.prototype.verifyResetToken = function(token) {
+  const hash = crypto.createHash('sha256').update(token).digest('hex');
+  return crypto.timingSafeEqual(Buffer.from(this.resetToken || ''), Buffer.from(hash));
+};
+
+/**
+ * Increment token version to invalidate all JWTs
+ */
+User.prototype.invalidateTokens = async function() {
+  this.tokenVersion = (this.tokenVersion || 0) + 1;
+  await this.save({ fields: ['tokenVersion'] });
 };
 
 module.exports = User;

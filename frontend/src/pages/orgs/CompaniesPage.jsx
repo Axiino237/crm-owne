@@ -15,6 +15,7 @@ const COMPANY_MODULES = [
   { key: 'closed_sales',  label: '✅ Closed Sales' },
   { key: 'vendor_payout', label: '💸 Project Expenses (Closed Sales)' },
   { key: 'design',        label: '🎨 Design & 3D Models' },
+  { key: 'inventory',     label: '📦 Inventory' },
   { key: 'attendance',   label: '📅 Attendance & Leaves' },
   { key: 'chat',         label: '💬 Team Chat' },
   { key: 'uam',          label: '👥 Staff & UAM' },
@@ -54,7 +55,11 @@ const CompanyModal = ({ company, onClose, onSaved }) => {
       expenseLabel: 'Project Expenses'
     },
     hrPolicy: company?.hrPolicy ? { ...DEFAULT_HR_POLICY, ...company.hrPolicy } : { ...DEFAULT_HR_POLICY },
-    enabledModules: Array.isArray(company?.enabledModules) ? company.enabledModules : COMPANY_MODULES.map(m => m.key)
+    enabledModules: Array.isArray(company?.enabledModules)
+      ? company.enabledModules
+      : (company?.enabledModules && typeof company.enabledModules === 'object'
+          ? COMPANY_MODULES.filter(m => company.enabledModules[m.key] !== false).map(m => m.key)
+          : COMPANY_MODULES.map(m => m.key))
   });
   const [orgs, setOrgs] = useState([]);
   const [presets, setPresets] = useState({});

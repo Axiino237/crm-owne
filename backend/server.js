@@ -1,4 +1,8 @@
 require('dotenv').config();
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+  console.error('❌ FATAL: JWT_SECRET must be set and at least 32 characters long.');
+  process.exit(1);
+}
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -40,7 +44,7 @@ io.use(async (socket, next) => {
   try {
     const jwt = require('jsonwebtoken');
     const { User, Role } = require('./models');
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
     
     const user = await User.findByPk(decoded.id, {
       include: [{ model: Role, as: 'role' }]
@@ -48,6 +52,10 @@ io.use(async (socket, next) => {
 
     if (!user || !user.isActive) {
       return next(new Error('Authentication error: Invalid or inactive user'));
+    }
+
+    if (Number(decoded.tokenVersion ?? -1) !== Number(user.tokenVersion ?? 0)) {
+      return next(new Error('Authentication error: Token revoked'));
     }
 
     if (!user.isSuperAdmin && user.organizationId) {
@@ -66,7 +74,7 @@ io.use(async (socket, next) => {
 });
 
 // Connection handler
-io.on('connection', (socket) => {
+io.on('connection', async (socket) => {
   const userId = socket.user.id;
   
   if (!activeUsers.has(userId)) {
@@ -82,10 +90,39 @@ io.on('connection', (socket) => {
   socket.join(`user_${userId}`);
   socket.join(`user_${String(userId)}`);
 
-  // Join rooms for easy broadcasting
-  socket.join(`org_${socket.user.organizationId}`);
-  if (socket.user.companyId) {
-    socket.join(`company_${socket.user.companyId}`);
+  // Join rooms for easy broadcasting (server-verified from DB)
+  if (socket.user.organizationId) {
+    socket.join(`org_${socket.user.organizationId}`);
+  }
+  const userCompanyIds = Array.isArray(socket.user.companyIds) && socket.user.companyIds.length > 0
+    ? socket.user.companyIds
+    : (socket.user.companyId ? [socket.user.companyId] : []);
+  userCompanyIds.forEach(cid => {
+    if (cid) socket.join(`company_${cid}`);
+  });
+
+  try {
+    const { Company, ChatServer } = require('./models');
+    if (socket.user.organizationId) {
+      const isOrgAdmin = socket.user.isSuperAdmin || ['super_admin', 'org_admin'].includes(socket.user.role?.level);
+      if (isOrgAdmin) {
+        const orgServers = await ChatServer.findAll({
+          where: { organizationId: socket.user.organizationId },
+          attributes: ['id']
+        });
+        orgServers.forEach(s => socket.join(`chat_server_${s.id}`));
+      } else if (userCompanyIds.length > 0) {
+        const comps = await Company.findAll({
+          where: { id: userCompanyIds, organizationId: socket.user.organizationId },
+          attributes: ['chatServerId']
+        });
+        comps.forEach(c => {
+          if (c.chatServerId) socket.join(`chat_server_${c.chatServerId}`);
+        });
+      }
+    }
+  } catch (roomErr) {
+    console.warn('Socket chat_server room join warning:', roomErr.message);
   }
 
   // Helper: verify target user belongs to same organization before WebRTC signaling or Push
@@ -233,11 +270,50 @@ app.use(express.json({
 }));
 app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 
+// Strip raw 500 error details in production mode
+if (process.env.NODE_ENV === 'production') {
+  app.use((req, res, next) => {
+    const originalJson = res.json.bind(res);
+    res.json = (body) => {
+      if (res.statusCode >= 500 && body && typeof body === 'object' && 'error' in body) {
+        const { error: _omitted, ...safeBody } = body;
+        return originalJson(safeBody);
+      }
+      return originalJson(body);
+    };
+    next();
+  });
+}
+
+// Optional Redis rate-limit store & Socket.IO adapter for horizontal scaling
+let rateLimitStore;
+if (process.env.REDIS_URL) {
+  try {
+    const { createClient } = require('redis');
+    const { createAdapter } = require('@socket.io/redis-adapter');
+    const { RedisStore } = require('rate-limit-redis');
+    const pubClient = createClient({ url: process.env.REDIS_URL });
+    const subClient = pubClient.duplicate();
+    Promise.all([pubClient.connect(), subClient.connect()])
+      .then(() => {
+        io.adapter(createAdapter(pubClient, subClient));
+        console.log('✅ Socket.IO Redis adapter connected for multi-instance scaling');
+      })
+      .catch(err => console.warn('⚠️ Socket.IO Redis adapter failed:', err.message));
+    rateLimitStore = new RedisStore({
+      sendCommand: (...args) => pubClient.sendCommand(args)
+    });
+  } catch (err) {
+    console.warn('⚠️ Redis scaling packages not installed; falling back to in-memory store:', err.message);
+  }
+}
+
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 60,
   standardHeaders: true,
   legacyHeaders: false,
+  ...(rateLimitStore ? { store: rateLimitStore } : {}),
   message: { success: false, message: 'Too many requests, please try again later.' }
 });
 app.use('/api/auth', authLimiter);
@@ -259,6 +335,9 @@ app.use('/api/expos', require('./routes/expos'));
 app.use('/api/performance', require('./routes/performance'));
 app.use('/api/closed-sales', require('./routes/closedSales'));
 app.use('/api/designs', require('./routes/designs'));
+app.use('/api/work-orders', require('./routes/designs'));
+app.use('/api/inventory', require('./routes/inventory'));
+app.use('/api/quotations', require('./routes/quotations'));
 app.use('/api/audit-logs', require('./routes/auditLogs'));
 app.use('/api/attendance', require('./routes/attendance'));
 app.use('/api/chat', require('./routes/chat'));
@@ -268,11 +347,18 @@ app.use('/api/notifications', require('./routes/notifications'));
 app.use('/api/public', require('./routes/publicSaas'));
 app.use('/api/saas-admin', require('./routes/saasAdmin'));
 app.use('/api/esign', require('./routes/esign'));
-app.use('/uploads', (req, res, next) => {
-  res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
+app.use('/uploads/avatars', (req, res, next) => {
+  res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; img-src 'self' data:;");
   res.setHeader('X-Content-Type-Options', 'nosniff');
   next();
-}, express.static(require('path').join(__dirname, 'uploads')));
+}, express.static(require('path').join(__dirname, 'uploads', 'avatars')));
+
+app.use('/uploads', (req, res) => {
+  return res.status(403).json({
+    success: false,
+    message: 'Direct unauthenticated access to /uploads is disabled. Use authenticated API file endpoints.'
+  });
+});
 
 // Health check
 app.get('/api/health', (req, res) => {
@@ -290,7 +376,8 @@ app.use((err, req, res, next) => {
   if (err.code === 'LIMIT_FILE_SIZE') {
     return res.status(400).json({ success: false, message: 'File is too large. Maximum allowed size is 2GB.' });
   }
-  res.status(500).json({ success: false, message: err.message || 'Internal Server Error' });
+  const isProd = process.env.NODE_ENV === 'production';
+  res.status(500).json({ success: false, message: isProd ? 'Internal Server Error' : (err.message || 'Internal Server Error') });
 });
 
 const PORT = process.env.PORT || 5000;
@@ -311,14 +398,13 @@ const startServer = async () => {
 
       // Automatically correct custom roles that need correct level mapping
       await Role.update({ level: 'org_admin' }, { where: { name: 'ORG ADMIN' } });
-      await Role.update({ level: 'dept_manager' }, { where: { name: 'Tele Team head' } });
 
-      // Seed for ALL elevated roles: system admins + org admins + department managers
+      // Seed for elevated admin roles only (never auto-grant full financial/payroll access to dept_manager on boot)
       const adminRoles = await Role.findAll({
         where: {
           [Op.or]: [
             { code: ['SUPER_ADMIN', 'ADMIN'] },
-            { level: ['org_admin', 'dept_manager'] }
+            { level: 'org_admin' }
           ]
         }
       });
@@ -354,13 +440,15 @@ const startServer = async () => {
         await ensurePerm('dashboard', 'recent-leads-list');
         await ensurePerm('dashboard', 'recent-projects-list');
 
-        // ✅ Dashboard — Design widgets
-        await ensurePerm('dashboard', 'total-designs-widget');
-        await ensurePerm('dashboard', 'pending-designs-widget');
-        await ensurePerm('dashboard', 'completed-designs-widget');
-        await ensurePerm('dashboard', 'change-designs-widget');
+        // ✅ Dashboard — Top performers & system overview
         await ensurePerm('dashboard', 'top-performers-widget');
-        await ensurePerm('dashboard', 'upcoming-expos-widget');
+        if (role.code === 'SUPER_ADMIN') {
+          await ensurePerm('dashboard', 'total-designs-widget');
+          await ensurePerm('dashboard', 'pending-designs-widget');
+          await ensurePerm('dashboard', 'completed-designs-widget');
+          await ensurePerm('dashboard', 'change-designs-widget');
+          await ensurePerm('dashboard', 'upcoming-expos-widget');
+        }
         await ensurePerm('dashboard', 'system-overview');
 
         // ✅ Core modules

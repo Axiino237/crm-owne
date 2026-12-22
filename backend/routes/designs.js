@@ -244,7 +244,7 @@ router.put('/:id/assign', checkPermission('design', 'design-list', 'canEdit'), u
       if (!hasDoc) {
         return res.status(400).json({
           success: false,
-          message: 'Requirement file illama designer assign panna mudiyathu! Please upload a requirement document (PDF, Excel, CSV, or Doc).'
+          message: 'A requirement document is required before assigning a designer. Please upload a PDF, Excel, CSV, or Word document.'
         });
       }
     }
@@ -483,21 +483,36 @@ const getCompanyFilterClause = (req) => {
   return null;
 };
 
+const isModuleEnabledForCompany = (company, mod) => {
+  const mods = company?.enabledModules;
+  if (!mods) return true;
+  if (Array.isArray(mods)) return mods.includes(mod);
+  if (typeof mods === 'object') return mods[mod] !== false;
+  return true;
+};
+
 // @route  GET /api/designs/my
 router.get('/my', checkPermission('design', 'my-projects-list', 'canView'), async (req, res) => {
   try {
     const companyClause = getCompanyFilterClause(req);
+    const where = {
+      assignedDesignerId: req.user.id,
+      organizationId: req.user.organizationId || null
+    };
+    if (companyClause) {
+      where[Op.or] = [
+        { companyId: companyClause },
+        { '$lead.companyId$': companyClause }
+      ];
+    }
     const orders = await DesignOrder.findAll({
-      where: {
-        assignedDesignerId: req.user.id,
-        organizationId: req.user.organizationId || null
-      },
+      where,
       include: [
         {
           model: Lead,
           as: 'lead',
           attributes: ['id', 'name', 'companyName', 'phone', 'email', 'companyId'],
-          ...(companyClause ? { where: { companyId: companyClause }, required: true } : {})
+          required: false
         },
         { model: User, as: 'submitter', attributes: ['id', 'name', 'email'] }
       ],
@@ -516,7 +531,7 @@ router.get('/', checkPermission('design', 'design-list', 'canView'), async (req,
     const companyClause = getCompanyFilterClause(req);
 
     // Auto-sync any leads with status 'requirement_received' that don't have a DesignOrder yet
-    // ONLY for companies where 'design' module is enabled!
+    // ONLY for companies where 'design' module is enabled! (Batched to avoid N+1)
     const pendingReqLeads = await Lead.findAll({
       where: {
         status: 'requirement_received',
@@ -526,26 +541,48 @@ router.get('/', checkPermission('design', 'design-list', 'canView'), async (req,
       include: [{ model: Company, as: 'company', attributes: ['id', 'enabledModules'] }]
     });
 
-    for (const l of pendingReqLeads) {
-      if (Array.isArray(l.company?.enabledModules) && !l.company.enabledModules.includes('design')) {
-        continue;
-      }
-      const exists = await DesignOrder.findOne({ where: { leadId: l.id } });
-      if (!exists) {
-        await DesignOrder.create({
-          leadId: l.id,
-          companyName: l.companyName || l.name || 'Unnamed Company',
-          exhibitionName: l.expoName || l.expoType || '',
-          organizationId: l.organizationId || req.user.organizationId || null,
-          companyId: l.companyId || null,
-          submittedBy: l.assignedTo || req.user.id,
-          status: 'pending'
-        }).catch(() => {});
-        await l.update({ designStatus: 'pending' }).catch(() => {});
+    const eligibleLeads = pendingReqLeads.filter(l => isModuleEnabledForCompany(l.company, 'design'));
+    if (eligibleLeads.length > 0) {
+      const existingOrders = await DesignOrder.findAll({
+        where: { leadId: { [Op.in]: eligibleLeads.map(l => l.id) } },
+        attributes: ['leadId'],
+        raw: true
+      });
+      const existingLeadIds = new Set(existingOrders.map(o => String(o.leadId)));
+      const missingLeads = eligibleLeads.filter(l => !existingLeadIds.has(String(l.id)));
+
+      if (missingLeads.length > 0) {
+        await DesignOrder.bulkCreate(
+          missingLeads.map(l => ({
+            leadId: l.id,
+            companyName: l.companyName || l.name || 'Unnamed Company',
+            exhibitionName: l.expoName || l.expoType || '',
+            organizationId: l.organizationId || req.user.organizationId || null,
+            companyId: l.companyId || null,
+            submittedBy: l.assignedTo || req.user.id,
+            status: 'pending'
+          })),
+          { ignoreDuplicates: true }
+        ).catch(() => {});
+        await Lead.update(
+          { designStatus: 'pending' },
+          { where: { id: { [Op.in]: missingLeads.map(l => l.id) } } }
+        ).catch(() => {});
       }
     }
 
     const where = await buildScopeWhere(req.user);
+    if (companyClause) {
+      where[Op.and] = [
+        ...(where[Op.and] || []),
+        {
+          [Op.or]: [
+            { companyId: companyClause },
+            { '$lead.companyId$': companyClause }
+          ]
+        }
+      ];
+    }
     const orders = await DesignOrder.findAll({
       where,
       include: [
@@ -553,7 +590,7 @@ router.get('/', checkPermission('design', 'design-list', 'canView'), async (req,
           model: Lead,
           as: 'lead',
           attributes: ['id', 'name', 'companyName', 'phone', 'email', 'companyId'],
-          ...(companyClause ? { where: { companyId: companyClause }, required: true } : {})
+          required: false
         },
         { model: User, as: 'submitter', attributes: ['id', 'name', 'email'] },
         { model: User, as: 'designer', attributes: ['id', 'name', 'email'] }

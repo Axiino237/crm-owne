@@ -4,6 +4,7 @@ const { ChatServer, ChatMessage, Company, User, Role, Department } = require('..
 const { protect, adminOnly } = require('../middleware/auth');
 const { Op } = require('sequelize');
 const { sequelize } = require('../config/db');
+const { getAllowedCompanyIds } = require('../utils/tenantScope');
 
 // Helper to broadcast new messages via Socket.io
 const emitChatMessage = (req, msg) => {
@@ -71,8 +72,8 @@ const emitChatMessage = (req, msg) => {
     // Company Channel: emit to company room
     io.to(`company_${msg.companyId}`).emit('new_message', event);
   } else if (msg.chatServerId) {
-    // Global Chat: emit to organization room
-    io.to(`org_${msg.organizationId}`).emit('new_message', event);
+    // Global Chat Server: emit ONLY to members of this specific chat server
+    io.to(`chat_server_${msg.chatServerId}`).emit('new_message', event);
   }
 };
 
@@ -187,9 +188,6 @@ router.post('/server', adminOnly, async (req, res) => {
     if (!orgId) {
       return res.status(400).json({ success: false, message: 'User does not belong to an organization' });
     }
-    if (!req.user.isSuperAdmin && server.organizationId !== orgId) {
-      return res.status(403).json({ success: false, message: 'Access denied: Chat server belongs to another organization' });
-    }
 
     const server = await ChatServer.create({
       name,
@@ -269,57 +267,6 @@ router.delete('/server/:id', adminOnly, async (req, res) => {
   }
 });
 
-// @desc   Get unread message counts per user (DM) for WhatsApp-style badges
-// @route  GET /api/chat/unread-counts
-router.get('/unread-counts', async (req, res) => {
-  try {
-    const unreadRows = await ChatMessage.findAll({
-      where: {
-        receiverId: req.user.id,
-        isRead: false
-      },
-      attributes: [
-        'senderId',
-        [ChatMessage.sequelize.fn('COUNT', ChatMessage.sequelize.col('id')), 'count']
-      ],
-      group: ['senderId'],
-      raw: true
-    });
-
-    const counts = {};
-    unreadRows.forEach(r => {
-      counts[r.senderId] = parseInt(r.count, 10) || 0;
-    });
-
-    res.json({ success: true, counts });
-  } catch (error) {
-    res.status(500).json({ success: false, message: 'Server error fetching unread counts', error: error.message });
-  }
-});
-
-// @desc   Mark messages as read from a sender
-// @route  POST /api/chat/mark-read
-router.post('/mark-read', async (req, res) => {
-  try {
-    const { senderId } = req.body;
-    if (senderId) {
-      await ChatMessage.update(
-        { isRead: true },
-        {
-          where: {
-            receiverId: req.user.id,
-            senderId: senderId,
-            isRead: false
-          }
-        }
-      );
-    }
-    res.json({ success: true });
-  } catch (error) {
-    res.status(500).json({ success: false, message: 'Error marking messages as read', error: error.message });
-  }
-});
-
 // @desc   Get message history for a channel (server, company private, or one-on-one DM)
 // @route  GET /api/chat/messages
 router.get('/messages', async (req, res) => {
@@ -329,9 +276,6 @@ router.get('/messages', async (req, res) => {
     const orgId = await getOrgId(req);
     if (!orgId) {
       return res.status(400).json({ success: false, message: 'User does not belong to an organization' });
-    }
-    if (!req.user.isSuperAdmin && server.organizationId !== orgId) {
-      return res.status(403).json({ success: false, message: 'Access denied: Chat server belongs to another organization' });
     }
 
     const whereClause = { organizationId: orgId };
@@ -377,8 +321,8 @@ router.get('/messages', async (req, res) => {
       whereClause.chatServerId = chatServerId;
       whereClause.receiverId = null;
     } else if (companyId) {
-      // User must belong to this company (or be an admin)
-      if (!req.user.isSuperAdmin && !['super_admin', 'org_admin'].includes(req.user.role?.level) && req.user.companyId !== companyId) {
+      const allowedCompanyIds = getAllowedCompanyIds(req.user);
+      if (allowedCompanyIds !== null && !allowedCompanyIds.includes(String(companyId))) {
         return res.status(403).json({ success: false, message: 'Access denied to this company workspace' });
       }
       whereClause.companyId = companyId;
@@ -421,9 +365,6 @@ router.post('/message', async (req, res) => {
     if (!orgId) {
       return res.status(400).json({ success: false, message: 'User does not belong to an organization' });
     }
-    if (!req.user.isSuperAdmin && server.organizationId !== orgId) {
-      return res.status(403).json({ success: false, message: 'Access denied: Chat server belongs to another organization' });
-    }
 
     const data = {
       senderId: req.user.id,
@@ -449,7 +390,8 @@ router.post('/message', async (req, res) => {
       data.receiverId = null;
     } else if (companyId) {
       const comp = await Company.findByPk(companyId, { attributes: ['id', 'organizationId'] });
-      if (!comp || comp.organizationId !== orgId) {
+      const allowedCompanyIds = getAllowedCompanyIds(req.user);
+      if (!comp || comp.organizationId !== orgId || (allowedCompanyIds !== null && !allowedCompanyIds.includes(String(companyId)))) {
         return res.status(403).json({ success: false, message: 'Access denied to company chat' });
       }
       data.companyId = companyId;
@@ -499,9 +441,12 @@ router.get('/members', async (req, res) => {
 
     // Admins can see all companies members in the organization
     const isAdminRole = req.user.isSuperAdmin || ['super_admin', 'org_admin'].includes(req.user.role?.level);
-    if (isAdminRole) {
+    const allowedCompanyIds = getAllowedCompanyIds(req.user);
+    if (isAdminRole && allowedCompanyIds === null) {
       const companies = await Company.findAll({ where: { organizationId: orgId } });
       targetCompanyIds = companies.map(c => c.id);
+    } else if (isAdminRole && allowedCompanyIds && allowedCompanyIds.length > 0) {
+      targetCompanyIds = allowedCompanyIds;
     } else {
       // Find current user's company and check its chatServerId
       const userCompany = await Company.findByPk(req.user.companyId);
@@ -512,8 +457,8 @@ router.get('/members', async (req, res) => {
         });
         targetCompanyIds = connectedCompanies.map(c => c.id);
       } else {
-        // Isolated: can only see members of their own company
-        targetCompanyIds = req.user.companyId ? [req.user.companyId] : [];
+        // Isolated: can only see members of their allowed companies
+        targetCompanyIds = allowedCompanyIds && allowedCompanyIds.length > 0 ? allowedCompanyIds : [];
       }
     }
 

@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { Attendance, User, Department, Role, LeaveRequest, AttendanceRegularization, Holiday, Organization, Permission } = require('../models');
-const { protect, adminOnly } = require('../middleware/auth');
+const { protect, adminOnly, superAdminOnly } = require('../middleware/auth');
 const { checkPermission } = require('../middleware/permission');
 const { Op } = require('sequelize');
 const { getDeptHeadScope } = require('../utils/departmentScope');
@@ -192,10 +192,20 @@ router.post('/extend-session', async (req, res) => {
       return res.status(400).json({ success: false, message: 'No attendance record found for today' });
     }
 
+    if (attendance.notes && attendance.notes.includes('Shift extended by')) {
+      return res.status(400).json({ success: false, message: 'Shift can only be extended once per day' });
+    }
+
     // Base time: If user is checked out, extend from checkOut or now (whichever is later)
-    // If not checked out, extend from now
     const baseMs = attendance.checkOut ? Math.max(new Date(attendance.checkOut).getTime(), Date.now()) : Date.now();
-    const newCheckOut = new Date(baseMs + addHours * 60 * 60 * 1000);
+    const newCheckOutMs = baseMs + addHours * 60 * 60 * 1000;
+    if (attendance.checkIn) {
+      const totalShiftHours = (newCheckOutMs - new Date(attendance.checkIn).getTime()) / (60 * 60 * 1000);
+      if (totalShiftHours > 16) {
+        return res.status(400).json({ success: false, message: 'Total shift duration cannot exceed 16 hours in a day' });
+      }
+    }
+    const newCheckOut = new Date(newCheckOutMs);
 
     const extraNote = `Shift extended by +${addHours} hr(s) on ${new Date().toLocaleTimeString('en-IN', { timeZone: TIMEZONE })}`;
     const updatedNotes = attendance.notes ? `${attendance.notes}; ${extraNote}` : extraNote;
@@ -837,11 +847,12 @@ router.post('/leave-request', async (req, res) => {
       }
     });
 
-    const normType = (leaveType || 'casual').toLowerCase();
+    const rawNormType = (leaveType || 'casual').toLowerCase();
+    const normType = rawNormType === 'earned' ? 'paid' : rawNormType;
     let allocatedForType = 0;
     if (normType === 'casual') allocatedForType = Number(user?.casualLeaves ?? 10);
     else if (normType === 'sick') allocatedForType = Number(user?.sickLeaves ?? 8);
-    else if (normType === 'paid' || normType === 'earned') allocatedForType = Number(user?.paidLeaves ?? 12);
+    else if (normType === 'paid') allocatedForType = Number(user?.paidLeaves ?? 12);
     else allocatedForType = 10;
 
     const requestedDays = leaveDuration === 'half_day' ? 0.5 : Math.max(1, countWorkingDays(startDate, endDate));
@@ -1241,6 +1252,13 @@ router.post('/holiday', async (req, res) => {
     const targetCompanyId = userRole === 'company_admin'
       ? (req.user.companyId || null)
       : (companyId || null);
+
+    if (targetCompanyId && !req.user.isSuperAdmin) {
+      const comp = await Company.findByPk(targetCompanyId, { attributes: ['id', 'organizationId'] });
+      if (!comp || comp.organizationId !== req.user.organizationId) {
+        return res.status(400).json({ success: false, message: 'Selected company does not belong to your organization' });
+      }
+    }
 
     const holiday = await Holiday.create({
       name: String(name).trim(),
@@ -1717,7 +1735,7 @@ router.get('/payroll-summary', async (req, res) => {
 
 // @desc   Manually trigger attendance check-in reminders (Admin or automated testing)
 // @route  POST /api/attendance/trigger-reminders
-router.post('/trigger-reminders', adminOnly, async (req, res) => {
+router.post('/trigger-reminders', superAdminOnly, async (req, res) => {
   try {
     const { sendAttendanceReminders } = require('../utils/attendanceReminder');
     const io = req.app.get('io');

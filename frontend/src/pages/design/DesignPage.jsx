@@ -72,20 +72,20 @@ const ViewDesignModal = ({ order, onClose, onUploadClick }) => {
           <div className="form-grid-2" style={{ gap: '0 28px' }}>
             <Field label="Company Name" value={order.companyName} />
             <Field label="Website" value={order.website} />
-            <Field label="Project / Event Name" value={order.exhibitionName} />
-            <Field label="Reference / Unit No." value={order.stallNo} />
-            <Field label="Location / Wing" value={order.hallNo} />
-            <Field label="Scope / Dimensions" value={order.stallSize} />
-            <Field label="Configuration / Variants" value={order.sidesOpen} />
-            <Field label="Front Desk / Reception" value={order.receptionCounter} />
-            <Field label="Seating / Furniture" value={order.roundTableBarStool} />
-            <Field label="Meeting / Discussion Space" value={order.closedMeetingRoom} />
-            <Field label="Display Units / Modules" value={order.productDisplayPodiums} />
-            <Field label="Print / Visual Collateral" value={order.postersRequired} />
-            <Field label="Brochures / Collateral" value={order.brochureStand} />
-            <Field label="Storage / Utility Area" value={order.pantryStorageArea} />
-            <Field label="Display Screen / AV" value={order.plasmaTV} />
-            <Field label="Finish / Material Type" value={order.flooringType} />
+            <Field label={order.workType === 'expo_fabrication' ? 'Exhibition / Expo Name' : order.workType === 'tech' ? 'Sprint / Deliverable' : 'Project / Event Name'} value={order.exhibitionName} />
+            <Field label={order.workType === 'expo_fabrication' ? 'Stall No.' : order.workType === 'tech' ? 'Repo / Demo URL' : order.workType === 'construction_builders' ? 'BOQ / Drawing Ref' : 'Reference / Unit No.'} value={order.stallNo} />
+            <Field label={order.workType === 'expo_fabrication' ? 'Hall No.' : order.workType === 'construction_builders' ? 'Block / Floor' : 'Location / Wing'} value={order.hallNo} />
+            <Field label={order.workType === 'expo_fabrication' ? 'Stall Size' : 'Scope / Dimensions'} value={order.stallSize} />
+            <Field label={order.workType === 'expo_fabrication' ? 'Sides Open' : order.workType === 'tech' ? 'Tech Stack' : 'Configuration / Variants'} value={order.sidesOpen} />
+            {order.receptionCounter && <Field label="Front Desk / Reception" value={order.receptionCounter} />}
+            {order.roundTableBarStool && <Field label="Seating / Furniture" value={order.roundTableBarStool} />}
+            {order.closedMeetingRoom && <Field label="Meeting / Discussion Space" value={order.closedMeetingRoom} />}
+            {order.productDisplayPodiums && <Field label="Display Units / Modules" value={order.productDisplayPodiums} />}
+            {order.postersRequired && <Field label="Print / Visual Collateral" value={order.postersRequired} />}
+            {order.brochureStand && <Field label="Brochures / Collateral" value={order.brochureStand} />}
+            {order.pantryStorageArea && <Field label="Storage / Utility Area" value={order.pantryStorageArea} />}
+            {order.plasmaTV && <Field label="Display Screen / AV" value={order.plasmaTV} />}
+            {order.flooringType && <Field label="Finish / Material Type" value={order.flooringType} />}
             <Field label="Brand / Color Theme" value={order.colorScheme} />
             <Field label="Approx. Budget (Rs. Lacs)" value={order.approxBudget} />
           </div>

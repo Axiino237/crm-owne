@@ -1,14 +1,14 @@
 const { Company, User, Lead } = require('../models');
 
 const DEFAULT_PLAN_MODULES = {
-  starter: ['dashboard', 'leads', 'quotations', 'closed_sales', 'attendance'],
+  starter: ['dashboard', 'leads', 'quotations', 'closed_sales', 'attendance', 'inventory'],
   growth: [
-    'dashboard', 'leads', 'quotations', 'closed_sales', 'attendance',
-    'uam', 'design', 'performance', 'leaderboard', 'vendor_payout', 'chat', 'audit_logs'
+    'dashboard', 'leads', 'quotations', 'closed_sales', 'attendance', 'inventory',
+    'uam', 'design', 'work_orders', 'performance', 'leaderboard', 'vendor_payout', 'chat', 'audit_logs'
   ],
   enterprise: [
-    'dashboard', 'leads', 'quotations', 'closed_sales', 'attendance',
-    'uam', 'design', 'performance', 'leaderboard', 'vendor_payout', 'chat', 'audit_logs',
+    'dashboard', 'leads', 'quotations', 'closed_sales', 'attendance', 'inventory',
+    'uam', 'design', 'work_orders', 'performance', 'leaderboard', 'vendor_payout', 'chat', 'audit_logs',
     'esign', 'api_webhooks'
   ]
 };
@@ -16,12 +16,17 @@ const DEFAULT_PLAN_MODULES = {
 const ALL_MANAGED_MODULES = DEFAULT_PLAN_MODULES.enterprise;
 
 const getPlanAllowedModules = (plan) => {
+  let mods;
   if (plan && Array.isArray(plan.allowedModules) && plan.allowedModules.length > 0) {
-    return plan.allowedModules;
+    mods = [...plan.allowedModules];
+  } else {
+    const code = String(plan?.code || '').toLowerCase();
+    mods = DEFAULT_PLAN_MODULES[code] ? [...DEFAULT_PLAN_MODULES[code]] : [...ALL_MANAGED_MODULES];
   }
-  const code = String(plan?.code || '').toLowerCase();
-  if (DEFAULT_PLAN_MODULES[code]) return DEFAULT_PLAN_MODULES[code];
-  return ALL_MANAGED_MODULES;
+  // Backward-compatible alias between 'design' and 'work_orders'
+  if (mods.includes('design') && !mods.includes('work_orders')) mods.push('work_orders');
+  if (mods.includes('work_orders') && !mods.includes('design')) mods.push('design');
+  return mods;
 };
 
 const checkDowngradeQuota = async (organizationId, targetPlan) => {
@@ -68,10 +73,8 @@ const syncOrgEntitlements = async (organizationId, plan) => {
       } else if (!allowedSet.has(mod)) {
         next[mod] = false;
       } else {
-        // Respect industry preset opt-out (e.g. matrimony vendor_payout: false)
-        next[mod] = current[mod] === false && comp.industryType === 'matrimony' && mod === 'vendor_payout'
-          ? false
-          : true;
+        // Respect company/industry preset opt-out across all industries
+        next[mod] = current[mod] === false ? false : true;
       }
     }
     await comp.update({ enabledModules: next });

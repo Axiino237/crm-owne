@@ -1,11 +1,97 @@
 const express = require('express');
 const crypto = require('crypto');
+const rateLimit = require('express-rate-limit');
+const nodemailer = require('nodemailer');
 const router = express.Router();
-const jwt = require('jsonwebtoken');
 const { sequelize } = require('../config/db');
 const { Plan, Subscription, Organization, Company, Department, Role, Permission, User, LeadStatus, SaasInvoice, ContactInquiry } = require('../models');
+const { generateToken, generateRefreshToken } = require('../middleware/auth');
+const { publicContactLimiter } = require('../middleware/rateLimiters');
 const { INDUSTRY_PRESETS, getIndustryPreset } = require('../utils/industryPresets');
 const { getPlanAllowedModules, ALL_MANAGED_MODULES, syncOrgEntitlements } = require('../utils/planEntitlements');
+
+const DISPOSABLE_EMAIL_DOMAINS = new Set([
+  'mailinator.com', 'tempmail.com', 'guerrillamail.com', '10minutemail.com',
+  'yopmail.com', 'throwawaymail.com', 'trashmail.com', 'fakeinbox.com',
+  'getnada.com', 'sharklasers.com', 'dispostable.com', 'maildrop.cc',
+  'temp-mail.org', 'mohmal.com', 'emailondeck.com', 'mintemail.com'
+]);
+
+const signupIpLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many signup attempts from this IP. Please try again after an hour.' }
+});
+
+const verifyTurnstileToken = async (token, remoteip) => {
+  const secret = process.env.TURNSTILE_SECRET_KEY;
+  if (!secret) return { ok: true };
+  if (!token) return { ok: false, message: 'CAPTCHA verification is required.' };
+  try {
+    const body = new URLSearchParams({ secret, response: token, ...(remoteip ? { remoteip } : {}) });
+    const resp = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      body
+    });
+    const data = await resp.json();
+    if (!data.success) return { ok: false, message: 'CAPTCHA verification failed. Please retry.' };
+    return { ok: true };
+  } catch {
+    return { ok: false, message: 'Unable to verify CAPTCHA right now. Please try again.' };
+  }
+};
+
+// @desc   Public config flags for signup UI (Turnstile & OTP requirements)
+// @route  GET /api/public/config
+router.get('/config', (req, res) => {
+  res.json({
+    success: true,
+    turnstileEnabled: Boolean(process.env.TURNSTILE_SECRET_KEY),
+    turnstileSiteKey: process.env.TURNSTILE_SECRET_KEY ? (process.env.TURNSTILE_SITE_KEY || '') : '',
+    requireSignupOtp: process.env.REQUIRE_SIGNUP_OTP === 'true'
+  });
+});
+
+// @desc   Send email verification OTP before public signup
+// @route  POST /api/public/signup/send-otp
+router.post('/signup/send-otp', signupIpLimiter, async (req, res) => {
+  try {
+    const cleanEmail = String(req.body.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid email address' });
+    }
+    const domain = cleanEmail.split('@')[1];
+    if (DISPOSABLE_EMAIL_DOMAINS.has(domain)) {
+      return res.status(400).json({ success: false, message: 'Disposable or temporary email addresses are not allowed.' });
+    }
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+    const payload = `${cleanEmail}|${otp}|${expiresAt}`;
+    const sig = crypto.createHmac('sha256', process.env.JWT_SECRET).update(payload).digest('hex');
+    const otpToken = Buffer.from(`${payload}|${sig}`).toString('base64url');
+
+    if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
+      const isSecure = Number(process.env.EMAIL_PORT) === 465 || process.env.EMAIL_SECURE === 'true';
+      const transporter = nodemailer.createTransport({
+        host: process.env.EMAIL_HOST || 'smtp.hostinger.com',
+        port: Number(process.env.EMAIL_PORT) || 465,
+        secure: isSecure,
+        auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS }
+      });
+      await transporter.sendMail({
+        from: process.env.EMAIL_FROM || `"Axiino CRM" <${process.env.EMAIL_USER}>`,
+        to: cleanEmail,
+        subject: 'Axiino CRM — Verify your signup email',
+        html: `<p>Your signup verification code is <strong>${otp}</strong>. It expires in 10 minutes.</p>`
+      });
+    }
+    res.json({ success: true, message: 'Verification OTP sent to your email.', otpToken });
+  } catch (err) {
+    res.status(500).json({ success: false, message: 'Failed to send verification OTP' });
+  }
+});
 
 // @desc   Get active SaaS plans & available industry presets (Public)
 // @route  GET /api/public/plans
@@ -28,7 +114,7 @@ router.get('/plans', async (req, res) => {
 
 // @desc   Self-serve SaaS Tenant Signup (creates Org + 1st Company + Admin Role + Admin User + Trial Subscription)
 // @route  POST /api/public/signup
-router.post('/signup', async (req, res) => {
+router.post('/signup', signupIpLimiter, async (req, res) => {
   const t = await sequelize.transaction();
   try {
     const {
@@ -39,16 +125,25 @@ router.post('/signup', async (req, res) => {
       companyName,
       industryType = 'general',
       planCode = 'growth',
-      billingCycle = 'yearly'
+      billingCycle = 'yearly',
+      turnstileToken,
+      signupOtp,
+      otpToken
     } = req.body;
+
+    const captcha = await verifyTurnstileToken(turnstileToken || req.body['cf-turnstile-response'], req.ip);
+    if (!captcha.ok) {
+      await t.rollback();
+      return res.status(400).json({ success: false, message: captcha.message });
+    }
 
     if (!name || !email || !password || !companyName) {
       await t.rollback();
       return res.status(400).json({ success: false, message: 'Name, email, password, and company name are required' });
     }
-    if (String(password).length < 6) {
+    if (String(password).length < 8 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/\d/.test(password) || !/[!@#$%^&*(),.?":{}|<>]/.test(password)) {
       await t.rollback();
-      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+      return res.status(400).json({ success: false, message: 'Password must be at least 8 characters with uppercase, lowercase, digit, and special character' });
     }
 
     const cleanEmail = String(email).trim().toLowerCase();
@@ -56,14 +151,41 @@ router.post('/signup', async (req, res) => {
       await t.rollback();
       return res.status(400).json({ success: false, message: 'Please enter a valid email address' });
     }
+    const emailDomain = cleanEmail.split('@')[1];
+    if (DISPOSABLE_EMAIL_DOMAINS.has(emailDomain)) {
+      await t.rollback();
+      return res.status(400).json({ success: false, message: 'Disposable or temporary email addresses are not allowed.' });
+    }
+
+    if (process.env.REQUIRE_SIGNUP_OTP === 'true' || (signupOtp && otpToken)) {
+      if (!signupOtp || !otpToken) {
+        await t.rollback();
+        return res.status(400).json({ success: false, message: 'Email OTP verification is required to complete signup.' });
+      }
+      const decoded = Buffer.from(String(otpToken), 'base64url').toString('utf8');
+      const [tokEmail, tokOtp, tokExp, tokSig] = decoded.split('|');
+      const expectedSig = crypto.createHmac('sha256', process.env.JWT_SECRET).update(`${tokEmail}|${tokOtp}|${tokExp}`).digest('hex');
+      if (!tokSig || tokSig !== expectedSig || tokEmail !== cleanEmail || tokOtp !== String(signupOtp).trim() || Date.now() > Number(tokExp)) {
+        await t.rollback();
+        return res.status(400).json({ success: false, message: 'Invalid or expired email verification OTP.' });
+      }
+    }
     const existing = await User.findOne({ where: { email: cleanEmail }, transaction: t });
     if (existing) {
       await t.rollback();
       return res.status(400).json({ success: false, message: 'An account with this email already exists' });
     }
 
-    const plan = await Plan.findOne({ where: { code: planCode, isActive: true }, transaction: t })
-      || await Plan.findOne({ where: { isActive: true }, order: [['monthlyPrice', 'ASC']], transaction: t });
+    let plan;
+    if (planCode) {
+      plan = await Plan.findOne({ where: { code: planCode, isActive: true }, transaction: t });
+      if (!plan) {
+        await t.rollback();
+        return res.status(400).json({ success: false, message: `Invalid or inactive planCode: ${planCode}` });
+      }
+    } else {
+      plan = await Plan.findOne({ where: { isActive: true }, order: [['monthlyPrice', 'ASC']], transaction: t });
+    }
 
     if (!plan) {
       await t.rollback();
@@ -189,14 +311,14 @@ router.post('/signup', async (req, res) => {
 
     await t.commit();
 
-    const token = jwt.sign({ id: user.id }, process.env.JWT_SECRET, {
-      expiresIn: process.env.JWT_EXPIRE || '30d'
-    });
+    const token = generateToken(user.id, user.tokenVersion || 0);
+    const refreshToken = generateRefreshToken(user.id, user.tokenVersion || 0);
 
     res.status(201).json({
       success: true,
       message: 'Workspace created successfully!',
       token,
+      refreshToken,
       user: {
         id: user.id,
         name: user.name,
@@ -226,7 +348,7 @@ router.post('/signup', async (req, res) => {
 
 // @desc   Public Contact Us inquiry submission (Persisted to DB + optional email)
 // @route  POST /api/public/contact
-router.post('/contact', async (req, res) => {
+router.post('/contact', publicContactLimiter, async (req, res) => {
   try {
     const { name, email, phone, companyName, message } = req.body;
     if (!name || !email || !message) {
@@ -298,36 +420,132 @@ router.post('/webhooks/razorpay', async (req, res) => {
     const paymentId = paymentEntity?.id;
 
     if (event === 'payment.captured' && orderId) {
-      const invoice = await SaasInvoice.findOne({ where: { razorpayOrderId: orderId } });
-      if (invoice && invoice.status !== 'paid') {
-        const plan = await Plan.findByPk(invoice.planId);
-        const now = new Date();
-        const periodDays = invoice.billingCycle === 'yearly' ? 365 : 30;
-        const end = new Date(now.getTime() + periodDays * 24 * 60 * 60 * 1000);
-        await invoice.update({
-          razorpayPaymentId: paymentId,
-          status: 'paid',
-          paidAt: now,
-          periodStart: now,
-          periodEnd: end
+      if (paymentEntity?.status && paymentEntity.status !== 'captured') {
+        return res.json({ received: true, skipped: 'payment not captured' });
+      }
+      const { sequelize } = require('../config/db');
+      await sequelize.transaction(async (t) => {
+        const invoice = await SaasInvoice.findOne({
+          where: { razorpayOrderId: orderId },
+          transaction: t,
+          lock: t.LOCK.UPDATE
         });
-        await Organization.update({ isActive: true }, { where: { id: invoice.organizationId } });
-        const sub = await Subscription.findOne({ where: { organizationId: invoice.organizationId } });
-        if (sub && plan) {
-          await sub.update({
-            planId: plan.id,
-            billingCycle: invoice.billingCycle,
-            status: 'active',
-            currentPeriodStart: now,
-            currentPeriodEnd: end
+        if (invoice && invoice.status !== 'paid') {
+          const expectedPaise = Math.round(Number(invoice.totalAmount || 0) * 100);
+          if (expectedPaise > 0 && paymentEntity?.amount && Number(paymentEntity.amount) < expectedPaise) {
+            throw new Error(`Amount mismatch: expected ${expectedPaise} paise, got ${paymentEntity.amount}`);
+          }
+          if (paymentEntity?.currency && paymentEntity.currency !== 'INR') {
+            throw new Error(`Currency mismatch: ${paymentEntity.currency}`);
+          }
+          const plan = await Plan.findByPk(invoice.planId, { transaction: t });
+          const now = new Date();
+          const periodDays = invoice.billingCycle === 'yearly' ? 365 : 30;
+          const sub = await Subscription.findOne({
+            where: { organizationId: invoice.organizationId },
+            transaction: t,
+            lock: t.LOCK.UPDATE
           });
-          await syncOrgEntitlements(invoice.organizationId, plan);
+          const baseDate = (sub && sub.status === 'active' && sub.currentPeriodEnd && new Date(sub.currentPeriodEnd) > now)
+            ? new Date(sub.currentPeriodEnd)
+            : now;
+          const end = new Date(baseDate.getTime() + periodDays * 24 * 60 * 60 * 1000);
+          await invoice.update({
+            razorpayPaymentId: paymentId,
+            status: 'paid',
+            paidAt: now,
+            periodStart: baseDate,
+            periodEnd: end
+          }, { transaction: t });
+          await Organization.update({ isActive: true }, { where: { id: invoice.organizationId }, transaction: t });
+          if (sub && plan) {
+            await sub.update({
+              planId: plan.id,
+              billingCycle: invoice.billingCycle,
+              status: 'active',
+              currentPeriodStart: baseDate,
+              currentPeriodEnd: end
+            }, { transaction: t });
+          }
         }
+      });
+      const updatedInv = await SaasInvoice.findOne({ where: { razorpayOrderId: orderId } });
+      if (updatedInv) {
+        const plan = await Plan.findByPk(updatedInv.planId);
+        if (plan) await syncOrgEntitlements(updatedInv.organizationId, plan);
       }
     } else if (event === 'payment.failed' && orderId) {
       const invoice = await SaasInvoice.findOne({ where: { razorpayOrderId: orderId } });
       if (invoice && invoice.status === 'pending') {
         await invoice.update({ status: 'failed' });
+      }
+    } else if (event === 'subscription.charged') {
+      const subEntity = req.body?.payload?.subscription?.entity;
+      const rzpSubId = subEntity?.id;
+      if (rzpSubId && paymentId) {
+        const { sequelize } = require('../config/db');
+        await sequelize.transaction(async (t) => {
+          const existingPaid = await SaasInvoice.findOne({
+            where: { razorpayPaymentId: paymentId },
+            transaction: t,
+            lock: t.LOCK.UPDATE
+          });
+          if (existingPaid) return;
+
+          const sub = await Subscription.findOne({
+            where: { gatewaySubscriptionId: rzpSubId },
+            transaction: t,
+            lock: t.LOCK.UPDATE
+          });
+          if (!sub) return;
+
+          const plan = await Plan.findByPk(sub.planId, { transaction: t });
+          const now = new Date();
+          const periodDays = sub.billingCycle === 'yearly' ? 365 : 30;
+          const baseDate = (sub.currentPeriodEnd && new Date(sub.currentPeriodEnd) > now)
+            ? new Date(sub.currentPeriodEnd)
+            : now;
+          const end = new Date(baseDate.getTime() + periodDays * 24 * 60 * 60 * 1000);
+
+          await sub.update({
+            status: 'active',
+            currentPeriodStart: baseDate,
+            currentPeriodEnd: end
+          }, { transaction: t });
+          await Organization.update({ isActive: true }, { where: { id: sub.organizationId }, transaction: t });
+
+          const totalPaid = paymentEntity?.amount ? Math.round(Number(paymentEntity.amount)) / 100 : 0;
+          const baseAmt = totalPaid > 0 ? Math.round((totalPaid / 1.18) * 100) / 100 : 0;
+          const taxAmt = Math.round((totalPaid - baseAmt) * 100) / 100;
+
+          await SaasInvoice.create({
+            organizationId: sub.organizationId,
+            planId: sub.planId,
+            invoiceNumber: `INV-SUB-${Date.now().toString().slice(-6)}`,
+            billingCycle: sub.billingCycle,
+            baseAmount: baseAmt,
+            taxRate: 18,
+            taxAmount: taxAmt,
+            totalAmount: totalPaid,
+            currency: 'INR',
+            status: 'paid',
+            razorpayPaymentId: paymentId,
+            periodStart: baseDate,
+            periodEnd: end,
+            paidAt: now
+          }, { transaction: t });
+          if (plan) await syncOrgEntitlements(sub.organizationId, plan);
+        });
+      }
+    } else if (event === 'subscription.halted' || event === 'subscription.pending') {
+      const rzpSubId = req.body?.payload?.subscription?.entity?.id;
+      if (rzpSubId) {
+        await Subscription.update({ status: 'past_due' }, { where: { gatewaySubscriptionId: rzpSubId } });
+      }
+    } else if (event === 'subscription.cancelled') {
+      const rzpSubId = req.body?.payload?.subscription?.entity?.id;
+      if (rzpSubId) {
+        await Subscription.update({ status: 'canceled' }, { where: { gatewaySubscriptionId: rzpSubId } });
       }
     }
 

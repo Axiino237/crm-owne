@@ -39,6 +39,10 @@ const LeadStatus = sequelize.define('LeadStatus', {
     type: DataTypes.BOOLEAN,
     defaultValue: true
   },
+  triggersWorkOrder: {
+    type: DataTypes.BOOLEAN,
+    defaultValue: false
+  },
   createdById: {
     type: DataTypes.UUID,
     allowNull: true

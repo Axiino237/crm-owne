@@ -1,6 +1,52 @@
 require('dotenv').config();
 const { connectDB, sequelize } = require('../config/db');
-const { User, Role, Permission } = require('../models');
+const { User, Role, Permission, Plan } = require('../models');
+const { DEFAULT_PLAN_MODULES } = require('../utils/planEntitlements');
+
+const seedDefaultPlans = async () => {
+  const defaultPlans = [
+    {
+      code: 'starter',
+      name: 'Starter',
+      tagline: 'For growing sales teams',
+      monthlyPrice: 1999,
+      yearlyPrice: 1599,
+      maxCompanies: 1,
+      maxUsers: 15,
+      maxLeads: 5000,
+      allowedModules: DEFAULT_PLAN_MODULES.starter,
+      features: ['1 Company Workspace', 'Up to 15 Active Users', 'Leads, Follow-ups & Quotations', 'Attendance & Leave Portal']
+    },
+    {
+      code: 'growth',
+      name: 'Growth',
+      tagline: 'Best for multi-company businesses',
+      monthlyPrice: 4999,
+      yearlyPrice: 3999,
+      maxCompanies: 2,
+      maxUsers: 50,
+      maxLeads: 25000,
+      allowedModules: DEFAULT_PLAN_MODULES.growth,
+      features: ['Up to 2 Companies in 1 Org', 'Up to 50 Active Users', 'Full Granular UAM', 'Automated Payroll & PDF Payslips', 'Operations & Team Chat']
+    },
+    {
+      code: 'enterprise',
+      name: 'Enterprise',
+      tagline: 'Custom scale & white-label SaaS',
+      monthlyPrice: 12999,
+      yearlyPrice: 9999,
+      maxCompanies: -1,
+      maxUsers: -1,
+      maxLeads: -1,
+      allowedModules: DEFAULT_PLAN_MODULES.enterprise,
+      features: ['Unlimited Companies & Users', 'White-Label Domain & Branding', 'Dedicated Backups & Priority SLA']
+    }
+  ];
+  for (const p of defaultPlans) {
+    await Plan.findOrCreate({ where: { code: p.code }, defaults: p });
+  }
+  console.log('✅ Default SaaS plans seeded');
+};
 
 const ALL_PERMISSIONS = [
   // dashboard
@@ -126,6 +172,8 @@ const seed = async () => {
     });
   }
   console.log('✅ Admin permissions seeded');
+
+  await seedDefaultPlans();
 
   console.log('\n🎉 Seed complete!');
   console.log(`\n📧 Login: ${process.env.SUPER_ADMIN_EMAIL}`);

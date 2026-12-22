@@ -78,9 +78,14 @@ router.get('/stats', async (req, res) => {
     // Fetch available staff members for user filter if permitted
     let availableUsers = [];
     if (canUseUserFilter) {
+      const { buildUserCompanyFilter } = require('../utils/tenantScope');
       const userWhere = { isActive: true };
       if (!isSuper && req.user.organizationId) {
         userWhere.organizationId = req.user.organizationId;
+      }
+      const userCompanyFilter = buildUserCompanyFilter(req.user, req.query.companyId);
+      if (userCompanyFilter) {
+        Object.assign(userWhere, userCompanyFilter);
       }
       availableUsers = await User.findAll({
         where: userWhere,
@@ -821,6 +826,11 @@ router.get('/stats', async (req, res) => {
       const attScopeWhere = { date: istDateStr };
       if (!req.user.isSuperAdmin && req.user.organizationId) {
         attScopeWhere.organizationId = req.user.organizationId;
+      }
+      if (activeStaff.length > 0) {
+        attScopeWhere.userId = { [Op.in]: activeStaff.map(u => u.id) };
+      } else {
+        attScopeWhere.userId = '00000000-0000-0000-0000-000000000000';
       }
 
       const todayAttRecords = await Attendance.findAll({

@@ -1703,10 +1703,10 @@ const Dashboard = () => {
   };
 
   // Helper to format currency
-  const formatCurrency = (val) => {
-    return new Intl.NumberFormat('en-IN', {
+  const formatCurrency = (val, currency = 'INR', locale = 'en-IN') => {
+    return new Intl.NumberFormat(locale, {
       style: 'currency',
-      currency: 'INR',
+      currency,
       maximumFractionDigits: 0
     }).format(val || 0);
   };
@@ -1823,6 +1823,72 @@ const Dashboard = () => {
           )}
         </div>
       </div>
+
+      {/* Post-Signup 4-Step Onboarding Checklist */}
+      {!user?.isSuperAdmin && !localStorage.getItem('crm_onboarding_dismissed') && (
+        ((businessStats?.totalLeads || 0) === 0 || (businessStats?.availableUsers?.length || 0) <= 1) && (
+          <div className="card" style={{
+            marginBottom: '24px',
+            border: '1px solid rgba(16, 185, 129, 0.3)',
+            background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.08), rgba(56, 189, 248, 0.06))'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <div style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                  🚀 Quick-Start Onboarding Checklist
+                </div>
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                  Complete these 4 steps to get your workspace ready for your team.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline"
+                onClick={() => {
+                  localStorage.setItem('crm_onboarding_dismissed', '1');
+                  window.location.reload();
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }}>
+              {[
+                { step: '1', title: 'Add Company Logo & GST', desc: 'Set up your company branding & tax details', to: '/companies', done: Boolean(user?.company?.logo || user?.company?.taxConfig?.gstNumber) },
+                { step: '2', title: 'Invite Your Staff', desc: 'Add sales reps, managers & roles', to: '/uam/users', done: (businessStats?.availableUsers?.length || 0) > 1 },
+                { step: '3', title: 'Import or Add Leads', desc: 'Upload CSV/Excel or add your first lead', to: '/leads', done: (businessStats?.totalLeads || 0) > 0 },
+                { step: '4', title: 'Send First Quotation', desc: 'Create a GST-ready quote or BOQ', to: '/quotation', done: (businessStats?.quoteSentCount || 0) > 0 }
+              ].map((item) => (
+                <div
+                  key={item.step}
+                  onClick={() => navigate(item.to)}
+                  style={{
+                    padding: '14px 16px',
+                    borderRadius: 12,
+                    background: 'var(--bg-secondary)',
+                    border: `1px solid ${item.done ? 'rgba(16, 185, 129, 0.45)' : 'var(--border)'}`,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: '0.72rem', fontWeight: 800, color: item.done ? '#10b981' : 'var(--accent)' }}>
+                      STEP {item.step}
+                    </span>
+                    <span style={{ fontSize: '0.78rem', fontWeight: 700, color: item.done ? '#10b981' : 'var(--text-muted)' }}>
+                      {item.done ? '✓ Done' : 'Start →'}
+                    </span>
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-primary)' }}>{item.title}</div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{item.desc}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )
+      )}
 
       {/* BUSINESS TAB */}
       {activeTab === 'business' && canSeeBusinessTab && (

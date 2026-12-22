@@ -25,7 +25,17 @@ const Project = sequelize.define('Project', {
     defaultValue: 0.00
   },
   startDate: DataTypes.DATEONLY,
-  endDate: DataTypes.DATEONLY
+  endDate: DataTypes.DATEONLY,
+  organizationId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: { model: 'crm_organizations', key: 'id' }
+  },
+  companyId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: { model: 'crm_companies', key: 'id' }
+  }
 }, {
   tableName: 'crm_projects',
   timestamps: true

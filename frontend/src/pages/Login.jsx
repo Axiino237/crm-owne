@@ -204,7 +204,7 @@ const LoginPage = () => {
           {/* ---- LOGO ---- */}
           <div className="login-logo">
             <div className="login-logo-icon">⚡</div>
-            <div className="login-title">CRM Pro</div>
+            <div className="login-title">Axiino CRM</div>
             <div className="login-subtitle">
               {view === 'login' && 'Sign in to your workspace'}
               {view === 'forgot' && 'Forgot Password'}

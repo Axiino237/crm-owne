@@ -537,7 +537,11 @@ router.put('/:id', async (req, res) => {
       if (permAllEdit) canEditAny = true;
     }
 
-    let canEditDept = canEditAny || deptScope.isDeptHead;
+    if (String(req.params.id) === String(req.user.id) && !isSuper) {
+      return res.status(403).json({ success: false, message: 'Access denied: You cannot edit your own salary or leave quota' });
+    }
+
+    let canEditDept = canEditAny;
     if (!canEditDept && req.user.roleId) {
       const permDeptEdit = await Permission.findOne({
         where: { roleId: req.user.roleId, module: 'uam', screen: 'staff-summary-dept', canEdit: true }

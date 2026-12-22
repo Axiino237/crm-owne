@@ -2,10 +2,12 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import {
   RiDownloadLine, RiAddLine, RiDeleteBinLine, RiImageAddLine,
   RiCloseLine, RiFilePdf2Line, RiDragMove2Line, RiSaveLine,
-  RiPrinterLine, RiArrowUpLine, RiArrowDownLine, RiRestartLine, RiCheckLine
+  RiPrinterLine, RiArrowUpLine, RiArrowDownLine, RiRestartLine, RiCheckLine,
+  RiFolderOpenLine, RiGitBranchLine
 } from 'react-icons/ri';
 import AppLayout from '../../components/AppLayout';
 import { useAuth } from '../../context/AuthContext';
+import api from '../../api/axios';
 import toast from 'react-hot-toast';
 
 const getQuotationStorageKey = (user) => {
@@ -30,16 +32,67 @@ const getSavedDraft = (storageKey) => {
   return null;
 };
 
-// ── Predefined Plans ─────────────────────────────────────────────────────────
-const PRESET_PLANS = [
-  { id: 'starter', name: 'Starter Plan', description: 'Basic CRM features for small teams', price: 999, unit: 'month' },
-  { id: 'growth', name: 'Growth Plan', description: 'Advanced features + 5 users', price: 2499, unit: 'month' },
-  { id: 'pro', name: 'Pro Plan', description: 'Full features + 20 users + support', price: 4999, unit: 'month' },
-  { id: 'enterprise', name: 'Enterprise Plan', description: 'Unlimited users + dedicated support', price: 9999, unit: 'month' },
-  { id: 'setup', name: 'Setup & Onboarding', description: 'One-time implementation & training', price: 15000, unit: 'one-time' },
-  { id: 'support', name: 'Priority Support', description: 'Dedicated account manager', price: 1499, unit: 'month' },
-  { id: 'custom', name: 'Custom Development', description: 'Per hour custom module development', price: 1500, unit: 'hour' },
-];
+// ── Industry-Dynamic Quotation Presets ──────────────────────────────────────
+const INDUSTRY_QUOTATION_PRESETS = {
+  real_estate: [
+    { id: 're_unit', name: 'Unit / Plot Base Price', description: 'Residential / Commercial unit base allotment', price: 4500000, unit: 'unit' },
+    { id: 're_club', name: 'Clubhouse & Amenities', description: 'One-time society & amenity charges', price: 250000, unit: 'one-time' },
+    { id: 're_parking', name: 'Covered Car Parking', description: 'Dedicated basement/stilt parking slot', price: 300000, unit: 'slot' },
+    { id: 're_legal', name: 'Legal & Documentation', description: 'Agreement, stamp coordination & registration support', price: 45000, unit: 'one-time' }
+  ],
+  construction_builders: [
+    { id: 'cb_civil', name: 'Civil & Structural BOQ', description: 'RCC, masonry, plastering & waterproofing', price: 1850, unit: 'sq.ft' },
+    { id: 'cb_mep', name: 'MEP (Electrical & Plumbing)', description: 'Concealed wiring, switchgear & sanitary lines', price: 320, unit: 'sq.ft' },
+    { id: 'cb_finish', name: 'Flooring & Finishing', description: 'Vitrified tiles, painting & joinery works', price: 480, unit: 'sq.ft' },
+    { id: 'cb_pmc', name: 'Architectural & PMC Fee', description: 'Structural drawings, site supervision & QA', price: 120000, unit: 'project' }
+  ],
+  tech: [
+    { id: 'it_disc', name: 'Discovery & UI/UX Design', description: 'Wireframes, system architecture & Figma prototype', price: 45000, unit: 'sprint' },
+    { id: 'it_mvp', name: 'Full-Stack Web / App Build', description: 'Frontend, API, database & cloud deployment', price: 180000, unit: 'project' },
+    { id: 'it_retainer', name: 'Monthly Support & DevOps', description: 'SLA monitoring, bug fixes & feature iterations', price: 35000, unit: 'month' },
+    { id: 'it_ai', name: 'AI & Workflow Automation', description: 'LLM integration, CRM sync & automated pipelines', price: 75000, unit: 'module' }
+  ],
+  fabrication: [
+    { id: 'fab_design', name: '3D Stall Concept & Design', description: '3D renders, floor plan & structural layout', price: 25000, unit: 'project' },
+    { id: 'fab_build', name: 'Custom Fabrication & Branding', description: 'Wood/metal structure, flex/backlit graphics & paint', price: 220000, unit: 'stall' },
+    { id: 'fab_av', name: 'AV, LED Wall & Furniture', description: 'Display screens, counters, seating & lighting', price: 65000, unit: 'package' }
+  ],
+  healthcare: [
+    { id: 'hc_consult', name: 'Consultation & Diagnostics', description: 'Specialist evaluation & lab panel', price: 3500, unit: 'visit' },
+    { id: 'hc_proc', name: 'Treatment / Procedure Package', description: 'Complete clinical care & follow-up', price: 45000, unit: 'package' },
+    { id: 'hc_care', name: 'Annual Wellness Plan', description: 'Preventive checkups & priority care', price: 15000, unit: 'year' }
+  ],
+  education_edtech: [
+    { id: 'ed_course', name: 'Full Program Tuition Fee', description: 'Live classes, LMS access & mentorship', price: 35000, unit: 'student' },
+    { id: 'ed_corp', name: 'Corporate Upskilling Batch', description: 'Dedicated instructor-led team training', price: 120000, unit: 'batch' }
+  ],
+  solar_energy: [
+    { id: 'sol_5kw', name: '5kW On-Grid Solar System', description: 'Mono-PERC panels, inverter, structure & net metering', price: 295000, unit: 'system' },
+    { id: 'sol_amc', name: 'Annual Solar O&M / Cleaning', description: 'Quarterly inspection & generation audit', price: 12000, unit: 'year' }
+  ],
+  automotive_dealership: [
+    { id: 'auto_ex', name: 'Vehicle Ex-Showroom Price', description: 'Base vehicle allotment as per variant', price: 1250000, unit: 'unit' },
+    { id: 'auto_acc', name: 'RTO, Insurance & Accessories', description: 'Registration, zero-dep policy & kit', price: 145000, unit: 'package' }
+  ],
+  travel_hospitality: [
+    { id: 'trv_pkg', name: 'Tour Package (Per Person)', description: 'Flights, 4-star stay, transfers & sightseeing', price: 48000, unit: 'pax' },
+    { id: 'trv_visa', name: 'Visa & Travel Insurance', description: 'Documentation, processing & coverage', price: 8500, unit: 'pax' }
+  ],
+  manufacturing_wholesale: [
+    { id: 'mfg_bulk', name: 'Wholesale Production Lot', description: 'Standard SKU batch as per approved sample', price: 2500, unit: 'unit' },
+    { id: 'mfg_tool', name: 'Custom Die / Tooling Setup', description: 'One-time mould & QA calibration', price: 55000, unit: 'one-time' }
+  ],
+  finance_insurance: [
+    { id: 'fin_adv', name: 'Annual Compliance / Advisory', description: 'GST, ITR, ROC & financial planning', price: 24000, unit: 'year' },
+    { id: 'fin_proc', name: 'Loan / Policy Processing', description: 'Documentation & underwriting coordination', price: 5000, unit: 'case' }
+  ],
+  general: [
+    { id: 'gen_consult', name: 'Consulting & Implementation', description: 'End-to-end onboarding & setup', price: 25000, unit: 'project' },
+    { id: 'gen_amc', name: 'Annual Maintenance & Support', description: 'Priority support & quarterly reviews', price: 15000, unit: 'year' },
+    { id: 'gen_custom', name: 'Custom Service Deliverable', description: 'Tailored scope as per client brief', price: 10000, unit: 'unit' }
+  ]
+};
+const PRESET_PLANS = INDUSTRY_QUOTATION_PRESETS.general;
 
 const CURRENCIES = [
   { code: 'INR', symbol: '₹', label: 'Indian Rupee' },
@@ -152,6 +205,79 @@ const QuotationPage = () => {
   const [exporting, setExporting] = useState(false);
   const [showPlanPicker, setShowPlanPicker] = useState(false);
   const [activeTab, setActiveTab] = useState('form'); // 'form' | 'preview'
+  const [savedQuotations, setSavedQuotations] = useState([]);
+  const [activeQuotationId, setActiveQuotationId] = useState(null);
+  const [savingToDb, setSavingToDb] = useState(false);
+  const [showSavedModal, setShowSavedModal] = useState(false);
+  const [retentionPct, setRetentionPct] = useState(() => savedDraft?.retentionPct ?? 0);
+  const [billingFrequency, setBillingFrequency] = useState(() => savedDraft?.billingFrequency ?? 'one_time');
+
+  const industryType = user?.company?.industryType || 'general';
+  const activePresets = INDUSTRY_QUOTATION_PRESETS[industryType] || INDUSTRY_QUOTATION_PRESETS.general;
+
+  const fetchSavedQuotations = useCallback(async () => {
+    try {
+      const res = await api.get('/quotations');
+      if (res.data?.success) setSavedQuotations(res.data.quotations || []);
+    } catch {
+      // ignore if user lacks quotation-create view or offline
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchSavedQuotations();
+  }, [fetchSavedQuotations]);
+
+  const handleSaveToDatabase = async (asRevision = false) => {
+    setSavingToDb(true);
+    try {
+      const payload = {
+        companyId: user?.company?.id || null,
+        industryType,
+        quotationNumber: quoteNo,
+        title: `${docType === 'invoice' ? 'Invoice' : 'Quotation'} — ${clientCompany || clientName || quoteNo}`,
+        clientName: clientCompany || clientName || 'Client',
+        clientEmail: clientEmail || null,
+        currency,
+        billingFrequency,
+        lineItems: items,
+        taxRate: showTax ? Number(taxRate || 0) : 0,
+        retentionPct: Number(retentionPct || 0),
+        notes,
+        status: 'draft'
+      };
+      const res = asRevision && activeQuotationId
+        ? await api.post(`/quotations/${activeQuotationId}/revise`, payload)
+        : await api.post('/quotations', payload);
+      if (res.data?.success && res.data?.quotation) {
+        setActiveQuotationId(res.data.quotation.id);
+        setQuoteNo(res.data.quotation.quotationNumber || quoteNo);
+        toast.success(asRevision
+          ? `Saved Revision v${res.data.quotation.version} to Database!`
+          : 'Quotation saved to Database!');
+        await fetchSavedQuotations();
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to save quotation');
+    } finally {
+      setSavingToDb(false);
+    }
+  };
+
+  const loadQuotationFromDb = (q) => {
+    setActiveQuotationId(q.id);
+    setQuoteNo(q.quotationNumber || quoteNo);
+    setClientCompany(q.clientName || '');
+    setClientEmail(q.clientEmail || '');
+    setCurrency(q.currency || 'INR');
+    setBillingFrequency(q.billingFrequency || 'one_time');
+    setTaxRate(Number(q.taxRate ?? 18));
+    setRetentionPct(Number(q.retentionPct ?? 0));
+    if (Array.isArray(q.lineItems) && q.lineItems.length > 0) setItems(q.lineItems);
+    if (q.notes) setNotes(q.notes);
+    setShowSavedModal(false);
+    toast.success(`Loaded ${q.quotationNumber} (v${q.version || 1})`);
+  };
 
   // ── Discount, Tax, Subtotal & Client Ref visibility toggles ───────────────
   const [showDiscount, setShowDiscount] = useState(() => savedDraft?.showDiscount ?? true);
@@ -450,6 +576,39 @@ const QuotationPage = () => {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline"
+            onClick={() => setShowSavedModal(true)}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            <RiFolderOpenLine /> Saved ({savedQuotations.length})
+          </button>
+          {canCreate && (
+            <>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline"
+                onClick={() => handleSaveToDatabase(false)}
+                disabled={savingToDb}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, borderColor: 'rgba(16,185,129,0.4)', color: '#10b981' }}
+              >
+                <RiSaveLine /> {savingToDb ? 'Saving...' : 'Save to DB'}
+              </button>
+              {activeQuotationId && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline"
+                  onClick={() => handleSaveToDatabase(true)}
+                  disabled={savingToDb}
+                  title="Create a new versioned revision"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <RiGitBranchLine /> Save Revision
+                </button>
+              )}
+            </>
+          )}
           <button
             type="button"
             className="btn btn-sm btn-outline"
@@ -798,14 +957,14 @@ const QuotationPage = () => {
                     📦 Add Plans / Items
                   </div>
                   <button className="btn btn-sm btn-outline" onClick={() => setShowPlanPicker(!showPlanPicker)}>
-                    {showPlanPicker ? 'Hide Plans' : 'Browse Plans'}
+                    {showPlanPicker ? 'Hide Presets' : 'Browse Industry Items'}
                   </button>
                 </div>
 
                 {/* Plan Picker Grid */}
                 {showPlanPicker && (
                   <div className="form-grid-2" style={{ gap: 8, marginBottom: 14 }}>
-                    {PRESET_PLANS.map(plan => (
+                    {activePresets.map(plan => (
                       <button
                         key={plan.id}
                         onClick={() => addPlan(plan)}
@@ -832,9 +991,11 @@ const QuotationPage = () => {
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
                     <colgroup>
                       {/* Description */}
-                      <col style={{ width: showDiscount ? '33%' : '40%' }} />
-                      {/* Size / Dimensions */}
-                      <col style={{ width: '22%' }} />
+                      <col style={{ width: showDiscount ? '29%' : '35%' }} />
+                      {/* Size / Unit */}
+                      <col style={{ width: '18%' }} />
+                      {/* Qty */}
+                      <col style={{ width: '8%' }} />
                       {/* Rate */}
                       <col style={{ width: '14%' }} />
                       {/* Disc% — only when showDiscount */}
@@ -847,7 +1008,8 @@ const QuotationPage = () => {
                     <thead>
                       <tr style={{ borderBottom: '1px solid var(--border)' }}>
                         <th style={{ padding: '6px 6px', color: 'var(--text-muted)', fontWeight: 600, textAlign: 'left' }}>Description</th>
-                        <th style={{ padding: '6px 6px', color: 'var(--text-muted)', fontWeight: 600, textAlign: 'left' }}>Size / Dimensions</th>
+                        <th style={{ padding: '6px 6px', color: 'var(--text-muted)', fontWeight: 600, textAlign: 'left' }}>Size / Unit</th>
+                        <th style={{ padding: '6px 4px', color: 'var(--text-muted)', fontWeight: 600, textAlign: 'center' }}>Qty</th>
                         <th style={{ padding: '6px 6px', color: 'var(--text-muted)', fontWeight: 600, textAlign: 'right' }}>Rate</th>
                         {showDiscount && <th style={{ padding: '6px 4px', color: 'var(--text-muted)', fontWeight: 600, textAlign: 'center', fontSize: '0.68rem' }}>Disc%</th>}
                         <th style={{ padding: '6px 6px', color: 'var(--text-muted)', fontWeight: 600, textAlign: 'right' }}>Amount</th>
@@ -865,7 +1027,11 @@ const QuotationPage = () => {
                             </td>
                             <td style={{ padding: '4px 4px' }}>
                               <input style={{ ...inp, padding: '6px 8px', textAlign: 'center', fontSize: '0.775rem' }} value={item.unit}
-                                onChange={e => updateItem(item.id, 'unit', e.target.value)} placeholder="e.g. 6m x 3m" />
+                                onChange={e => updateItem(item.id, 'unit', e.target.value)} placeholder="e.g. sq.ft / pcs" />
+                            </td>
+                            <td style={{ padding: '4px 2px' }}>
+                              <input style={{ ...inp, padding: '6px 4px', textAlign: 'center', fontSize: '0.775rem' }} type="number" min="0" step="any" value={item.qty}
+                                onChange={e => updateItem(item.id, 'qty', e.target.value)} />
                             </td>
                             <td style={{ padding: '4px 4px' }}>
                               <input style={{ ...inp, padding: '6px 8px', textAlign: 'right', fontSize: '0.775rem' }} type="number" min="0" value={item.rate}
@@ -1238,7 +1404,7 @@ const QuotationPage = () => {
               <div style={{ marginTop: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', fontSize: 10.5, color: '#000000' }}>
                 <div>
                   <div style={{ fontWeight: 700 }}>Thanks & Regards</div>
-                  <div style={{ fontWeight: 800, marginTop: 2 }}>For M/s. {clientCompany} And {companyName}</div>
+                  <div style={{ fontWeight: 800, marginTop: 2 }}>For {companyName}</div>
                 </div>
 
                 {/* Account Details Box */}
@@ -1286,6 +1452,61 @@ const QuotationPage = () => {
           </div>
         )}
       </div>
+
+      {/* Saved Quotations Modal (DB) */}
+      {showSavedModal && (
+        <div
+          style={{
+            position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.72)', backdropFilter: 'blur(6px)',
+            zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16
+          }}
+          onClick={() => setShowSavedModal(false)}
+        >
+          <div
+            style={{
+              width: '100%', maxWidth: 640, maxHeight: '80vh', overflowY: 'auto',
+              background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 16, padding: 22
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700 }}>Saved Quotations (Cloud DB)</h3>
+              <button type="button" className="btn btn-xs btn-outline" onClick={() => setShowSavedModal(false)}>
+                <RiCloseLine />
+              </button>
+            </div>
+            {savedQuotations.length === 0 ? (
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                No quotations saved to the database yet. Click &ldquo;Save to DB&rdquo; to store and version your quotations.
+              </p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {savedQuotations.map((q) => (
+                  <div
+                    key={q.id}
+                    style={{
+                      display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12,
+                      padding: 12, borderRadius: 10, background: 'var(--bg-secondary)', border: '1px solid var(--border)'
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>
+                        {q.quotationNumber} <span style={{ color: 'var(--accent)', fontSize: '0.75rem' }}>v{q.version || 1}</span>
+                      </div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                        {q.clientName || q.title} · {q.currency || 'INR'} {Number(q.totalAmount || 0).toLocaleString('en-IN')} · {q.status}
+                      </div>
+                    </div>
+                    <button type="button" className="btn btn-xs btn-primary" onClick={() => loadQuotationFromDb(q)}>
+                      Load
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </AppLayout>
   );
 };

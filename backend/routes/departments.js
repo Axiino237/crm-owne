@@ -460,10 +460,29 @@ router.post('/reassign-lead', checkPermission('departments', ['team-monitor', 'd
       return res.status(403).json({ success: false, message: 'Access denied: Lead belongs to another organization' });
     }
 
+    const { getAllowedCompanyIds } = require('../utils/tenantScope');
+    const allowedCompanies = getAllowedCompanyIds(req.user);
+    if (allowedCompanies !== null) {
+      if (lead.companyId && !allowedCompanies.includes(String(lead.companyId))) {
+        return res.status(403).json({ success: false, message: 'Access denied: Lead belongs to another company' });
+      }
+    }
+
+    const isAdminOrMgr = req.user.isSuperAdmin || ['super_admin', 'org_admin', 'company_admin', 'dept_manager'].includes(req.user.role?.level);
+    if (!isAdminOrMgr) {
+      const headedDept = await Department.findOne({ where: { headId: req.user.id }, attributes: ['id'] });
+      if (!headedDept) {
+        return res.status(403).json({ success: false, message: 'Access denied: Only department heads or admins can reassign leads' });
+      }
+    }
+
     const newUser = await User.findByPk(newAssignedToUserId);
     if (!newUser) return res.status(404).json({ success: false, message: 'Target user not found' });
     if (lead.organizationId && newUser.organizationId !== lead.organizationId) {
       return res.status(403).json({ success: false, message: 'Target user must belong to the same organization' });
+    }
+    if (allowedCompanies !== null && newUser.companyId && !allowedCompanies.includes(String(newUser.companyId))) {
+      return res.status(403).json({ success: false, message: 'Access denied: Target user belongs to another company' });
     }
 
     await lead.update({ assignedTo: newAssignedToUserId });
@@ -577,7 +596,7 @@ router.get('/:id/hierarchy-details', checkPermission('departments', ['hierarchy-
         companyId: dept.companyId,
         isActive: true
       },
-      attributes: ['id', 'name', 'email', 'phone', 'avatar', 'departmentId', 'managerId', 'isActive', 'baseSalary'],
+      attributes: ['id', 'name', 'email', 'phone', 'avatar', 'departmentId', 'managerId', 'isActive'],
       include: [
         { model: Role, as: 'role', attributes: ['id', 'name', 'level'] },
         { model: User, as: 'manager', attributes: ['id', 'name', 'email'] },

@@ -48,6 +48,7 @@ const Sidebar = ({ mobileOpen, onClose }) => {
     {
       section: 'Sales', items: [
         { to: '/leads', icon: <RiTargetLine />, label: 'Leads', show: hasPermission('leads', 'leads-list', 'canView') && isModuleEnabled('leads') },
+        { to: '/inventory', icon: <RiBuilding2Line />, label: 'Unit Inventory', show: hasPermission('leads', 'leads-list', 'canView') && isModuleEnabled('inventory') && (user?.isSuperAdmin || ['real_estate', 'construction_builders'].includes(user?.company?.industryType)) },
         { to: '/quotation', icon: <RiFilePaper2Line />, label: 'Quotation', show: hasPermission('quotations', 'quotations-list', 'canView') && isModuleEnabled('quotations') },
         { to: '/performance', icon: <RiBarChart2Line />, label: 'Performance', show: hasPermission('performance', 'performance-view', 'canView') && isModuleEnabled('performance') },
         { to: '/leaderboard', icon: <RiTrophyLine />, label: 'Leaderboard', show: hasPermission('performance', 'leaderboard-view', 'canView') && isModuleEnabled('leaderboard') },
@@ -92,8 +93,8 @@ const Sidebar = ({ mobileOpen, onClose }) => {
       <div className="sidebar-logo">
         <div className="logo-icon">&#x26A1;</div>
         <div>
-          <div className="logo-text">CRM Pro</div>
-          <div className="logo-sub">Access Management</div>
+          <div className="logo-text">Axiino CRM</div>
+          <div className="logo-sub">Multi-Company SaaS</div>
         </div>
         {mobileOpen && (
           <button className="mobile-close-btn" onClick={onClose} aria-label="Close menu">
@@ -241,9 +242,9 @@ const NotificationBell = ({ user }) => {
         if (res === 'denied') {
           if (isMac()) {
             if (isSafari()) {
-              toast.error('Safari-la notifications blocked! Go to Safari ➔ Settings ➔ Websites ➔ Notifications, and set crm.axiino.com to Allow. Also check Mac System Settings ➔ Notifications ➔ Safari.', { duration: 9000 });
+              toast.error('Notifications are blocked in Safari. Go to Safari ➔ Settings ➔ Websites ➔ Notifications, and set this site to Allow. Also check Mac System Settings ➔ Notifications ➔ Safari.', { duration: 9000 });
             } else {
-              toast.error('Chrome-la notifications blocked! Click 🎛️ Tune icon left of URL to Allow. Also check Mac System Settings ➔ Notifications ➔ Google Chrome.', { duration: 9000 });
+              toast.error('Notifications are blocked in Chrome. Click the Tune / Lock icon left of the URL to Allow. Also check Mac System Settings ➔ Notifications ➔ Google Chrome.', { duration: 9000 });
             }
           } else {
             toast.error('Notifications blocked in browser! Click 🎛️ Tune / Lock icon left of URL to Allow.', { duration: 7000 });
@@ -258,7 +259,7 @@ const NotificationBell = ({ user }) => {
       setUserPrefEnabled(true);
       if (user?.id) localStorage.setItem(`crm_notif_enabled_${user.id}`, 'true');
       toast.success('🔔 Notifications Allowed & Enabled!');
-      showSystemNotification('CRM Pro Notifications Enabled 🔔', {
+      showSystemNotification('Axiino CRM Notifications Enabled 🔔', {
         body: 'You will receive desktop and phone alerts for updates.',
         icon: '/icon-192.png'
       });
@@ -271,7 +272,7 @@ const NotificationBell = ({ user }) => {
     if (e) e.stopPropagation();
     playNotificationChime();
     triggerMobileVibration();
-    showSystemNotification('CRM Pro Notification Test 🔔', {
+    showSystemNotification('Axiino CRM Notification Test 🔔', {
       body: 'Audio ping and alert system is working properly on your device!',
       icon: '/icon-192.png',
       link: '/chat'
@@ -1000,9 +1001,9 @@ const Header = ({ title, onMenuToggle }) => {
         if (res === 'denied') {
           if (isMac()) {
             if (isSafari()) {
-              toast.error('Safari-la notifications blocked! Go to Safari ➔ Settings ➔ Websites ➔ Notifications, and set crm.axiino.com to Allow. Also check Mac System Settings ➔ Notifications ➔ Safari.', { duration: 9000 });
+              toast.error('Notifications are blocked in Safari. Go to Safari ➔ Settings ➔ Websites ➔ Notifications, and set this site to Allow. Also check Mac System Settings ➔ Notifications ➔ Safari.', { duration: 9000 });
             } else {
-              toast.error('Chrome-la notifications blocked! URL pakkathula irukkura 🎛️ Tune icon click panni Allow kudunga. Also check Mac System Settings ➔ Notifications ➔ Google Chrome.', { duration: 9000 });
+              toast.error('Notifications are blocked in Chrome. Click the Tune / Lock icon left of the URL to Allow. Also check Mac System Settings ➔ Notifications ➔ Google Chrome.', { duration: 9000 });
             }
           } else {
             toast.error('Chrome has blocked notifications! Click the 🎛️ Tune / Lock icon left of URL to Allow.', { duration: 7000 });
@@ -1020,7 +1021,7 @@ const Header = ({ title, onMenuToggle }) => {
         localStorage.setItem(`crm_notif_enabled_${user.id}`, 'true');
       }
       toast.success('🔔 Notifications Allowed & Enabled!');
-      showSystemNotification('CRM Pro Notifications Enabled 🔔', {
+      showSystemNotification('Axiino CRM Notifications Enabled 🔔', {
         body: 'You will now receive system notifications for all updates on this device.',
         icon: '/icon-192.png'
       });
@@ -1032,9 +1033,9 @@ const Header = ({ title, onMenuToggle }) => {
   const showBlockedHelp = () => {
     if (isMac()) {
       if (isSafari()) {
-        toast.error('Safari-la notifications blocked! Go to Safari ➔ Settings ➔ Websites ➔ Notifications, and set crm.axiino.com to Allow. Also check Mac System Settings ➔ Notifications ➔ Safari.', { duration: 9000 });
+        toast.error('Notifications are blocked in Safari. Go to Safari ➔ Settings ➔ Websites ➔ Notifications, and set this site to Allow. Also check Mac System Settings ➔ Notifications ➔ Safari.', { duration: 9000 });
       } else {
-        toast.error('Chrome-la notifications blocked! URL pakkathula irukkura 🎛️ Tune icon click panni Allow kudunga. Also check Mac System Settings ➔ Notifications ➔ Google Chrome.', { duration: 9000 });
+        toast.error('Notifications are blocked in Chrome. Click the Tune / Lock icon left of the URL to Allow. Also check Mac System Settings ➔ Notifications ➔ Google Chrome.', { duration: 9000 });
       }
     } else {
       toast.error('Notifications blocked. Click the 🎛️ Tune / Lock icon left of URL to set Notifications to "Allow", then reload!', { duration: 8000 });
@@ -1247,6 +1248,7 @@ const Header = ({ title, onMenuToggle }) => {
 // AppLayout
 const AppLayout = ({ children, title = 'Dashboard' }) => {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [trialDaysLeft, setTrialDaysLeft] = useState(null);
   const location = useLocation();
   const { user } = useAuth();
 
@@ -1254,6 +1256,26 @@ const AppLayout = ({ children, title = 'Dashboard' }) => {
   useEffect(() => {
     setMobileNavOpen(false);
   }, [location.pathname]);
+
+  // Fetch subscription status to show trial days remaining banner
+  useEffect(() => {
+    if (!user || user.isSuperAdmin || !user.organizationId) return;
+    let cancelled = false;
+    api.get('/saas-admin/my-subscription')
+      .then((res) => {
+        if (cancelled) return;
+        const sub = res.data?.subscription;
+        if (sub?.status === 'trialing' && sub?.trialEndsAt) {
+          const msLeft = new Date(sub.trialEndsAt).getTime() - Date.now();
+          const days = Math.max(0, Math.ceil(msLeft / (1000 * 60 * 60 * 24)));
+          setTrialDaysLeft(days);
+        } else {
+          setTrialDaysLeft(null);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [user?.id, user?.organizationId, location.pathname]);
 
   return (
     <div className="app-layout">
@@ -1263,6 +1285,45 @@ const AppLayout = ({ children, title = 'Dashboard' }) => {
       <Sidebar mobileOpen={mobileNavOpen} onClose={() => setMobileNavOpen(false)} />
       <div className="main-content">
         <Header title={title} onMenuToggle={() => setMobileNavOpen(p => !p)} />
+        {trialDaysLeft !== null && (
+          <div style={{
+            background: trialDaysLeft <= 3
+              ? 'linear-gradient(90deg, rgba(239, 68, 68, 0.16) 0%, rgba(245, 158, 11, 0.12) 100%)'
+              : 'linear-gradient(90deg, rgba(245, 158, 11, 0.14) 0%, rgba(99, 102, 241, 0.1) 100%)',
+            borderBottom: `1px solid ${trialDaysLeft <= 3 ? 'rgba(239, 68, 68, 0.35)' : 'rgba(245, 158, 11, 0.3)'}`,
+            padding: '8px 20px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            fontSize: '0.8rem',
+            color: 'var(--text-primary)'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span>⏳</span>
+              <span>
+                <strong>{trialDaysLeft === 0 ? 'Trial ends today!' : `${trialDaysLeft} day${trialDaysLeft === 1 ? '' : 's'} left in your 14-day free trial.`}</strong>{' '}
+                Upgrade now to avoid any interruption to your team's workflow.
+              </span>
+            </div>
+            <Link
+              to="/saas-billing"
+              style={{
+                padding: '5px 14px',
+                background: trialDaysLeft <= 3 ? '#ef4444' : '#f59e0b',
+                color: '#0a0a0a',
+                borderRadius: 8,
+                fontWeight: 800,
+                fontSize: '0.75rem',
+                textDecoration: 'none',
+                flexShrink: 0
+              }}
+            >
+              Upgrade
+            </Link>
+          </div>
+        )}
         <main className="page-wrapper">{children}</main>
         <footer style={{ padding: '16px 24px', textAlign: 'center', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
           Developed by <a href="https://axiino.com" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>axiino.com</a>

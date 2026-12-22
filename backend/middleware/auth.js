@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const { User, Role } = require('../models');
 const { verifyOrgSubscriptionAccess } = require('../utils/subscriptionGuard');
+const { hashToken } = require('../utils/urlValidator');
 
 const BILLING_GRACE_PATHS = [
   '/api/auth/me',
@@ -9,7 +10,10 @@ const BILLING_GRACE_PATHS = [
   '/api/saas-admin/my-subscription',
   '/api/saas-admin/my-invoices',
   '/api/saas-admin/checkout/create-order',
-  '/api/saas-admin/checkout/verify'
+  '/api/saas-admin/checkout/verify',
+  '/api/saas-admin/checkout/create-subscription',
+  '/api/saas-admin/checkout/verify-subscription',
+  '/api/saas-admin/subscription/cancel-autopay'
 ];
 
 const protect = async (req, res, next) => {
@@ -22,7 +26,9 @@ const protect = async (req, res, next) => {
     return res.status(401).json({ success: false, message: 'Not authorized, no token' });
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    // P0: Pin JWT algorithm to HS256 to prevent alg confusion attacks
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    
     req.user = await User.findByPk(decoded.id, {
       attributes: { exclude: ['password', 'resetOTP', 'resetOTPExpiry', 'resetToken', 'resetTokenExpiry'] },
       include: [{ model: Role, as: 'role' }]
@@ -33,6 +39,15 @@ const protect = async (req, res, next) => {
 
     if (!req.user.isActive)
       return res.status(401).json({ success: false, message: 'Account is deactivated' });
+
+    // P0: Verify tokenVersion fail-closed to invalidate old JWTs after password/role/logout changes
+    if (Number(decoded.tokenVersion ?? -1) !== Number(req.user.tokenVersion ?? 0)) {
+      return res.status(401).json({
+        success: false,
+        message: 'Token has been revoked. Please login again.',
+        code: 'TOKEN_REVOKED'
+      });
+    }
 
     if (!req.user.isSuperAdmin && req.user.organizationId) {
       const urlPath = (req.originalUrl || '').split('?')[0];
@@ -69,8 +84,24 @@ const adminOnly = (req, res, next) => {
   return res.status(403).json({ success: false, message: 'Access denied: Admin only' });
 };
 
-const generateToken = (id) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRE || '7d' });
+/**
+ * Generate short-lived access token with tokenVersion for revocation
+ */
+const generateToken = (id, tokenVersion = 0) => {
+  return jwt.sign({ id, tokenVersion }, process.env.JWT_SECRET, { 
+    expiresIn: process.env.JWT_EXPIRE || '12h',
+    algorithm: 'HS256'
+  });
 };
 
-module.exports = { protect, superAdminOnly, adminOnly, generateToken };
+/**
+ * Generate refresh token (longer expiry, also includes tokenVersion)
+ */
+const generateRefreshToken = (id, tokenVersion = 0) => {
+  return jwt.sign({ id, tokenVersion, type: 'refresh' }, process.env.JWT_SECRET, { 
+    expiresIn: process.env.JWT_REFRESH_EXPIRE || '7d',
+    algorithm: 'HS256'
+  });
+};
+
+module.exports = { protect, superAdminOnly, adminOnly, generateToken, generateRefreshToken };

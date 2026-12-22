@@ -16,6 +16,15 @@ const PushSubscription = sequelize.define('PushSubscription', {
     },
     onDelete: 'CASCADE'
   },
+  organizationId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: {
+      model: 'crm_organizations',
+      key: 'id'
+    },
+    onDelete: 'CASCADE'
+  },
   endpoint: {
     type: DataTypes.TEXT,
     allowNull: false
@@ -44,7 +53,16 @@ const PushSubscription = sequelize.define('PushSubscription', {
       fields: ['userId']
     },
     {
+      fields: ['organizationId']
+    },
+    {
       fields: ['endpoint']
+    },
+    // Composite unique index for endpoint + userId + organizationId
+    {
+      unique: true,
+      fields: ['endpoint', 'userId', 'organizationId'],
+      name: 'unique_endpoint_user_org'
     }
   ]
 });

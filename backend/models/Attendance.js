@@ -39,7 +39,14 @@ const Attendance = sequelize.define('Attendance', {
   }
 }, {
   tableName: 'crm_attendance',
-  timestamps: true
+  timestamps: true,
+  indexes: [
+    {
+      unique: true,
+      fields: ['userId', 'date'],
+      name: 'crm_attendance_user_date_unique'
+    }
+  ]
 });
 
 module.exports = Attendance;

@@ -25,10 +25,7 @@ router.get('/', checkPermission('leads', ['leads-list', 'lead-create'], 'canView
       where.name = { [Op.iLike]: `%${search.trim()}%` };
     }
     if (!req.user.isSuperAdmin) {
-      where[Op.or] = [
-        { organizationId: req.user.organizationId },
-        { organizationId: null }
-      ];
+      where.organizationId = req.user.organizationId;
     }
 
     const expos = await Expo.findAll({

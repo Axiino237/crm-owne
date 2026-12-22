@@ -86,6 +86,17 @@ router.post('/', adminOnly, checkPermission('roles', 'roles-list', 'canCreate'),
       return res.status(403).json({ success: false, message: 'Company Admin cannot create Organization Admin role' });
     }
     const targetOrgId = req.user.isSuperAdmin ? (organizationId || null) : (req.user.organizationId || null);
+    if (companyId) {
+      const comp = await Company.findByPk(companyId, { attributes: ['id', 'organizationId'] });
+      if (!comp || (targetOrgId && comp.organizationId !== targetOrgId)) {
+        return res.status(400).json({ success: false, message: 'Company does not belong to the target organization' });
+      }
+      const { getAllowedCompanyIds } = require('../utils/tenantScope');
+      const allowedCompanyIds = getAllowedCompanyIds(req.user);
+      if (allowedCompanyIds !== null && !allowedCompanyIds.includes(String(companyId))) {
+        return res.status(403).json({ success: false, message: 'Access denied: Cannot create role for another company' });
+      }
+    }
 
     let finalCode = code?.toUpperCase();
     if (finalCode) {
@@ -127,8 +138,19 @@ router.put('/:id', adminOnly, checkPermission('roles', 'roles-list', 'canEdit'),
       if (req.body.level === 'super_admin') {
         return res.status(403).json({ success: false, message: 'Cannot escalate role to super_admin' });
       }
-      if (req.user.role?.level === 'company_admin' && req.body.level === 'org_admin') {
-        return res.status(403).json({ success: false, message: 'Company Admin cannot escalate role to org_admin' });
+      if (req.user.role?.level === 'company_admin' && (req.body.level === 'org_admin' || role.level === 'org_admin')) {
+        return res.status(403).json({ success: false, message: 'Company Admin cannot modify or escalate Organization Admin role' });
+      }
+      if (req.body.companyId) {
+        const comp = await Company.findByPk(req.body.companyId, { attributes: ['id', 'organizationId'] });
+        if (!comp || comp.organizationId !== req.user.organizationId) {
+          return res.status(400).json({ success: false, message: 'Company does not belong to your organization' });
+        }
+        const { getAllowedCompanyIds } = require('../utils/tenantScope');
+        const allowedCompanyIds = getAllowedCompanyIds(req.user);
+        if (allowedCompanyIds !== null && !allowedCompanyIds.includes(String(req.body.companyId))) {
+          return res.status(403).json({ success: false, message: 'Access denied: Cannot assign role to another company' });
+        }
       }
     }
     if (role.isSystem) {

@@ -9,11 +9,11 @@ import AppLayout from '../../components/AppLayout';
 import api from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
 
-const formatCurrency = (val) => {
+const formatCurrency = (val, currency = 'INR', locale = 'en-IN') => {
   const num = parseFloat(val) || 0;
-  return new Intl.NumberFormat('en-IN', {
+  return new Intl.NumberFormat(locale, {
     style: 'currency',
-    currency: 'INR',
+    currency,
     maximumFractionDigits: 0
   }).format(num);
 };

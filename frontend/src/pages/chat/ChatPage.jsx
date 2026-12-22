@@ -852,7 +852,7 @@ const ChatPage = () => {
                   flexShrink: 0
                 }}>
                   {isE2EEDM ? <RiShieldCheckLine /> : <RiLock2Line />}
-                  <span>{isE2EEDM ? 'E2EE Encrypted' : 'Direct Chat'}</span>
+                  <span>{isE2EEDM ? 'E2EE Encrypted' : 'TLS Encrypted'}</span>
                 </span>
               )}
             </div>

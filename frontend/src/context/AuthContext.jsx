@@ -68,7 +68,11 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const isModuleEnabled = useCallback((moduleKey) => {
-    if (!moduleKey || companies.length === 0) return true;
+    if (!moduleKey) return true;
+    if (!user) return false;
+    if (user.isSuperAdmin) return true;
+    if (companies.length === 0) return false; // FAIL CLOSED: no company data = no access
+    
     const checkMod = (mods) => {
       if (!mods) return true;
       if (Array.isArray(mods)) return mods.includes(moduleKey);
@@ -80,7 +84,7 @@ export const AuthProvider = ({ children }) => {
       return checkMod(comp?.enabledModules);
     }
     return companies.some(c => checkMod(c.enabledModules));
-  }, [companies, selectedCompanyId]);
+  }, [companies, selectedCompanyId, user]);
 
   const getTerm = useCallback((key, fallback) => {
     if (selectedCompanyId && selectedCompanyId !== 'all') {
@@ -150,41 +154,34 @@ export const AuthProvider = ({ children }) => {
             setUser(res.data.user);
             localStorage.setItem('crm_user', JSON.stringify(res.data.user));
             await fetchPermissions();
+            // Auto-subscribe browser to background Web Push ONLY if user is confirmed logged in
+            import('../utils/webPushManager').then(({ subscribeToWebPush }) => {
+              subscribeToWebPush().catch(() => {});
+            }).catch(() => {});
           } else {
             localStorage.removeItem('crm_token');
             localStorage.removeItem('crm_user');
+            localStorage.removeItem('crm_selected_company_id');
             setUser(null);
             setPermissions([]);
+            setCompanies([]);
+            setRawSelectedCompanyId('all');
           }
         } catch (e) {
           console.error('Auth initialization failed:', e);
-          if (e.response && e.response.status === 401) {
-            localStorage.removeItem('crm_token');
-            localStorage.removeItem('crm_user');
-            setUser(null);
-            setPermissions([]);
-          } else {
-            const savedUser = localStorage.getItem('crm_user');
-            if (savedUser) {
-              try {
-                setUser(JSON.parse(savedUser));
-                await fetchPermissions();
-              } catch {
-                localStorage.removeItem('crm_token');
-                localStorage.removeItem('crm_user');
-                setUser(null);
-                setPermissions([]);
-              }
-            }
-          }
+          // FAIL CLOSED: On ANY error (401, 403, 500, network), clear session
+          localStorage.removeItem('crm_token');
+          localStorage.removeItem('crm_user');
+          localStorage.removeItem('crm_selected_company_id');
+          setUser(null);
+          setPermissions([]);
+          setCompanies([]);
+          setRawSelectedCompanyId('all');
+        } finally {
+          setLoading(false);
         }
-      }
-      setLoading(false);
-      // Auto-subscribe browser to background Web Push ONLY if user is confirmed logged in
-      if (token) {
-        import('../utils/webPushManager').then(({ subscribeToWebPush }) => {
-          subscribeToWebPush().catch(() => {});
-        }).catch(() => {});
+      } else {
+        setLoading(false);
       }
     };
     initializeAuth();
@@ -223,10 +220,13 @@ export const AuthProvider = ({ children }) => {
   const logout = () => {
     localStorage.removeItem('crm_token');
     localStorage.removeItem('crm_user');
+    localStorage.removeItem('crm_selected_company_id');
     localStorage.removeItem('crm_saved_credentials');
     sessionStorage.clear();
     setUser(null);
     setPermissions([]);
+    setCompanies([]);
+    setRawSelectedCompanyId('all');
   };
 
   const updateUser = useCallback((userData) => {

@@ -11,9 +11,9 @@ import api from '../../api/axios';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
 
-const formatCurrency = (v) => {
+const formatCurrency = (v, currency = 'INR', locale = 'en-IN') => {
   const n = parseFloat(v) || 0;
-  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
+  return new Intl.NumberFormat(locale, { style: 'currency', currency, maximumFractionDigits: 0 }).format(n);
 };
 
 const truncate = (str, max = 10) => {
@@ -420,7 +420,7 @@ const ClosedSalesPage = () => {
             <RiSearchLine style={{ color: 'var(--text-muted)', fontSize: '1.1rem' }} />
             <input
               type="text"
-              placeholder="Search by caller, company, contact person, remarks..."
+              placeholder="Search by owner, company, contact person, remarks..."
               value={search}
               onChange={e => { setSearch(e.target.value); setPage(1); }}
               style={{
@@ -780,7 +780,7 @@ const ClosedSalesPage = () => {
                             </td>
                           )}
 
-                          {/* 9. Caller */}
+                          {/* 9. Deal Owner */}
                           <td>
                             <span
                               title={lead.assignee?.name || 'Unassigned'}

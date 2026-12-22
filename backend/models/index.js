@@ -24,6 +24,8 @@ const DocumentSignature = require('./DocumentSignature');
 const SalaryIncrement = require('./SalaryIncrement');
 const SaasInvoice = require('./SaasInvoice');
 const ContactInquiry = require('./ContactInquiry');
+const InventoryUnit = require('./InventoryUnit');
+const Quotation = require('./Quotation');
 
 // ---- Associations ----
 
@@ -125,5 +127,5 @@ SaasInvoice.belongsTo(Plan, { foreignKey: 'planId', as: 'plan', constraints: fal
 Organization.hasMany(SaasInvoice, { foreignKey: 'organizationId', as: 'invoices', constraints: false });
 
 module.exports = { 
-  User, Role, Permission, Organization, Company, Department, Lead, Project, DesignOrder, AuditLog, Attendance, LeaveRequest, AttendanceRegularization, Holiday, ChatServer, ChatMessage, PushSubscription, Expo, LeadStatus, Plan, Subscription, DocumentSignature, SalaryIncrement, SaasInvoice, ContactInquiry 
+  User, Role, Permission, Organization, Company, Department, Lead, Project, DesignOrder, AuditLog, Attendance, LeaveRequest, AttendanceRegularization, Holiday, ChatServer, ChatMessage, PushSubscription, Expo, LeadStatus, Plan, Subscription, DocumentSignature, SalaryIncrement, SaasInvoice, ContactInquiry, InventoryUnit, Quotation 
 };

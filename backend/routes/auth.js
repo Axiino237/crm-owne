@@ -6,16 +6,18 @@ const crypto = require('crypto');
 const nodemailer = require('nodemailer');
 const { Op } = require('sequelize');
 const { User, Role, Organization, Company, Department } = require('../models');
-const { generateToken, protect } = require('../middleware/auth');
+const { generateToken, generateRefreshToken, protect } = require('../middleware/auth');
+const { authLimiter, otpLimiter } = require('../middleware/rateLimiters');
+const { hashToken, assertSafeAvatarUrl } = require('../utils/urlValidator');
+const { logAction } = require('../utils/auditLogger');
 
 const avatarUploadDir = path.join(__dirname, '../uploads/avatars');
 if (!fs.existsSync(avatarUploadDir)) {
   fs.mkdirSync(avatarUploadDir, { recursive: true });
 }
-const otpAttemptMap = new Map();
 
 // @route   POST /api/auth/login
-router.post('/login', async (req, res) => {
+router.post('/login', authLimiter, async (req, res) => {
   try {
     const { email, password } = req.body;
     if (!email || !password)
@@ -43,10 +45,10 @@ router.post('/login', async (req, res) => {
     user.lastLogin = new Date();
     await user.save({ fields: ['lastLogin'] });
 
-    const token = generateToken(user.id);
+    const token = generateToken(user.id, user.tokenVersion);
+    const refreshToken = generateRefreshToken(user.id, user.tokenVersion);
 
     // Log login action
-    const { logAction } = require('../utils/auditLogger');
     await logAction({ user, ip: req.ip || req.headers['x-forwarded-for'] }, 'LOGIN', 'auth', user.id, user.name, 'User logged in successfully');
 
     const userData = {
@@ -69,28 +71,98 @@ router.post('/login', async (req, res) => {
       lastLogin: user.lastLogin
     };
 
-    res.json({ success: true, message: 'Login successful', token, user: userData });
+    res.json({ success: true, message: 'Login successful', token, refreshToken, user: userData });
   } catch (error) {
     console.error(error);
-    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// @route   POST /api/auth/refresh
+router.post('/refresh', async (req, res) => {
+  try {
+    const { refreshToken } = req.body;
+    if (!refreshToken) {
+      return res.status(400).json({ success: false, message: 'Refresh token required' });
+    }
+
+    const jwt = require('jsonwebtoken');
+    let decoded;
+    try {
+      decoded = jwt.verify(refreshToken, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    } catch (err) {
+      return res.status(401).json({ success: false, message: 'Invalid or expired refresh token' });
+    }
+
+    if (decoded.type !== 'refresh') {
+      return res.status(401).json({ success: false, message: 'Invalid token type' });
+    }
+
+    const user = await User.findByPk(decoded.id, {
+      attributes: { exclude: ['password', 'resetOTP', 'resetOTPExpiry', 'resetToken', 'resetTokenExpiry'] },
+      include: [{ model: Role, as: 'role' }]
+    });
+
+    if (!user || !user.isActive) {
+      return res.status(401).json({ success: false, message: 'User not found or deactivated' });
+    }
+
+    if (decoded.tokenVersion !== user.tokenVersion) {
+      return res.status(401).json({ 
+        success: false, 
+        message: 'Token has been revoked. Please login again.',
+        code: 'TOKEN_REVOKED'
+      });
+    }
+
+    const newToken = generateToken(user.id, user.tokenVersion);
+    const newRefreshToken = generateRefreshToken(user.id, user.tokenVersion);
+
+    res.json({ success: true, token: newToken, refreshToken: newRefreshToken });
+  } catch (error) {
+    console.error('Token refresh error:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// @route   POST /api/auth/logout
+router.post('/logout', protect, async (req, res) => {
+  try {
+    // Increment tokenVersion to invalidate all tokens
+    await req.user.invalidateTokens();
+    res.json({ success: true, message: 'Logged out successfully' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
 // @route   POST /api/auth/forgot-password
-router.post('/forgot-password', async (req, res) => {
+router.post('/forgot-password', authLimiter, async (req, res) => {
   try {
     const { email } = req.body;
     if (!email) return res.status(400).json({ success: false, message: 'Email is required' });
 
     const user = await User.findOne({ where: { email: email.toLowerCase() } });
+    // Always return success to prevent email enumeration
     if (!user) return res.json({ success: true, message: 'If this email exists, an OTP has been sent.' });
 
-    const crypto = require('crypto');
+    if (user.resetOTPLastSentAt && (Date.now() - new Date(user.resetOTPLastSentAt).getTime()) < 60 * 1000) {
+      return res.status(429).json({ success: false, message: 'Please wait 60 seconds before requesting another OTP.' });
+    }
+
     const otp = String(crypto.randomInt(100000, 1000000));
     const otpExpiry = new Date(Date.now() + 10 * 60 * 1000);
 
-    await user.update({ resetOTP: otp, resetOTPExpiry: otpExpiry, resetOTPVerified: false });
-    otpAttemptMap.delete(user.email);
+    // Hash OTP before storing
+    const hashedOTP = hashToken(otp);
+
+    await user.update({
+      resetOTP: hashedOTP,
+      resetOTPExpiry: otpExpiry,
+      resetOTPVerified: false,
+      resetOTPAttempts: 0,
+      resetOTPLastSentAt: new Date()
+    });
 
     try {
       const isSecure = Number(process.env.EMAIL_PORT) === 465 || process.env.EMAIL_SECURE === 'true';
@@ -99,7 +171,7 @@ router.post('/forgot-password', async (req, res) => {
         port: Number(process.env.EMAIL_PORT) || 465,
         secure: isSecure,
         auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS },
-        tls: { rejectUnauthorized: false }
+        tls: { rejectUnauthorized: process.env.EMAIL_TLS_REJECT_UNAUTHORIZED !== 'false' }
       });
       await transporter.sendMail({
         from: process.env.EMAIL_FROM || `"CRM System" <${process.env.EMAIL_USER}>`,
@@ -111,12 +183,12 @@ router.post('/forgot-password', async (req, res) => {
 
     res.json({ success: true, message: 'If this email exists, an OTP has been sent.' });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
 // @route   POST /api/auth/verify-otp
-router.post('/verify-otp', async (req, res) => {
+router.post('/verify-otp', otpLimiter, async (req, res) => {
   try {
     const { email, otp } = req.body;
     if (!email || !otp) return res.status(400).json({ success: false, message: 'Email and OTP required' });
@@ -128,49 +200,67 @@ router.post('/verify-otp', async (req, res) => {
     if (user.resetOTPExpiry < new Date())
       return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
 
-    const attempts = (otpAttemptMap.get(user.email) || 0) + 1;
-    if (user.resetOTP !== otp) {
-      otpAttemptMap.set(user.email, attempts);
+    const attempts = (user.resetOTPAttempts || 0) + 1;
+    if (!user.verifyResetOTP(otp)) {
       if (attempts >= 5) {
-        await user.update({ resetOTP: null, resetOTPExpiry: null });
-        otpAttemptMap.delete(user.email);
+        await user.update({ resetOTP: null, resetOTPExpiry: null, resetOTPAttempts: 0 });
         return res.status(429).json({ success: false, message: 'Too many invalid OTP attempts. Please request a new OTP.' });
       }
+      await user.update({ resetOTPAttempts: attempts });
       return res.status(400).json({ success: false, message: 'Invalid OTP' });
     }
-    otpAttemptMap.delete(user.email);
 
     const resetToken = crypto.randomBytes(32).toString('hex');
+    const hashedResetToken = hashToken(resetToken);
+    
     await user.update({
       resetOTPVerified: true,
-      resetToken,
+      resetToken: hashedResetToken,
       resetTokenExpiry: new Date(Date.now() + 15 * 60 * 1000),
       resetOTP: null,
-      resetOTPExpiry: null
+      resetOTPExpiry: null,
+      resetOTPAttempts: 0
     });
 
     res.json({ success: true, message: 'OTP verified', resetToken });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
 // @route   POST /api/auth/reset-password
-router.post('/reset-password', async (req, res) => {
+router.post('/reset-password', authLimiter, async (req, res) => {
   try {
     const { email, resetToken, newPassword } = req.body;
     if (!email || !resetToken || !newPassword)
       return res.status(400).json({ success: false, message: 'All fields required' });
 
-    if (newPassword.length < 6)
-      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    // Enforce stronger password policy (min 8 chars with complexity)
+    if (newPassword.length < 8)
+      return res.status(400).json({ success: false, message: 'Password must be at least 8 characters' });
+    
+    // Check complexity: at least 1 uppercase, 1 lowercase, 1 digit, 1 special char
+    const hasUpper = /[A-Z]/.test(newPassword);
+    const hasLower = /[a-z]/.test(newPassword);
+    const hasDigit = /\d/.test(newPassword);
+    const hasSpecial = /[!@#$%^&*(),.?":{}|<>]/.test(newPassword);
+    if (!(hasUpper && hasLower && hasDigit && hasSpecial)) {
+      return res.status(400).json({ 
+        success: false, 
+        message: 'Password must contain uppercase, lowercase, digit, and special character' 
+      });
+    }
 
-    const user = await User.findOne({ where: { email: email.toLowerCase(), resetToken } });
-    if (!user || !user.resetOTPVerified)
+    const user = await User.findOne({ where: { email: email.toLowerCase() } });
+    if (!user || !user.resetToken || !user.resetOTPVerified)
       return res.status(400).json({ success: false, message: 'Invalid or expired reset token' });
 
     if (user.resetTokenExpiry < new Date())
       return res.status(400).json({ success: false, message: 'Reset token expired' });
+
+    if (!user.verifyResetToken(resetToken)) {
+      return res.status(400).json({ success: false, message: 'Invalid reset token' });
+    }
 
     await user.update({
       password: newPassword,
@@ -181,7 +271,7 @@ router.post('/reset-password', async (req, res) => {
 
     res.json({ success: true, message: 'Password reset successfully. You can now login.' });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
@@ -199,7 +289,7 @@ router.get('/me', protect, async (req, res) => {
     });
     res.json({ success: true, user });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
@@ -235,6 +325,12 @@ router.put('/profile', protect, async (req, res) => {
     }
     
     if (avatar !== undefined) {
+      // Validate avatar URL (P0: prevent XSS via javascript:/data: URLs)
+      const avatarValidation = assertSafeAvatarUrl(avatar);
+      if (!avatarValidation.valid) {
+        return res.status(400).json({ success: false, message: avatarValidation.error || 'Invalid avatar URL' });
+      }
+      
       if (avatar === null || avatar === '') {
         updates.avatar = null;
         if (user.avatar && user.avatar.startsWith('/uploads/avatars/')) {
@@ -273,10 +369,11 @@ router.put('/profile', protect, async (req, res) => {
             }
           }
         } else {
-          updates.avatar = avatar;
+          // Use validated URL
+          updates.avatar = avatarValidation.url?.href || avatar;
         }
       } else {
-        updates.avatar = avatar;
+        updates.avatar = avatarValidation.url?.href || avatar;
       }
     }
 
@@ -288,8 +385,18 @@ router.put('/profile', protect, async (req, res) => {
       if (!isMatch) {
         return res.status(400).json({ success: false, message: 'Incorrect current password' });
       }
-      if (newPassword.length < 6) {
-        return res.status(400).json({ success: false, message: 'New password must be at least 6 characters' });
+      if (newPassword.length < 8) {
+        return res.status(400).json({ success: false, message: 'New password must be at least 8 characters' });
+      }
+      const hasUpper = /[A-Z]/.test(newPassword);
+      const hasLower = /[a-z]/.test(newPassword);
+      const hasDigit = /\d/.test(newPassword);
+      const hasSpecial = /[!@#$%^&*(),.?":{}|<>]/.test(newPassword);
+      if (!(hasUpper && hasLower && hasDigit && hasSpecial)) {
+        return res.status(400).json({ 
+          success: false, 
+          message: 'New password must contain uppercase, lowercase, digit, and special character' 
+        });
       }
       updates.password = newPassword;
     }
@@ -309,7 +416,7 @@ router.put('/profile', protect, async (req, res) => {
 
     res.json({ success: true, message: 'Profile updated successfully', user: updatedUser });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
@@ -323,7 +430,7 @@ router.put('/public-key', protect, async (req, res) => {
     await User.update({ publicKey }, { where: { id: req.user.id } });
     res.json({ success: true, message: 'Public key updated successfully' });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Server error', error: error.message });
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 

@@ -1,4 +1,5 @@
 import axios from 'axios';
+import toast from 'react-hot-toast';
 
 const api = axios.create({
   baseURL: '/api',
@@ -42,6 +43,17 @@ api.interceptors.response.use(
                            url.includes('/auth/verify-otp') ||
                            url.includes('/auth/reset-password') ||
                            url.includes('/notifications/');
+
+    if (error.response?.status === 402) {
+      const msg = error.response?.data?.message || 'Your trial or subscription has expired. Please upgrade to continue.';
+      toast.error(msg, { id: 'billing-paywall-toast' });
+      if (typeof window !== 'undefined') {
+        const currentPath = window.location.pathname;
+        if (currentPath !== '/saas-billing' && currentPath !== '/login' && currentPath !== '/signup') {
+          window.location.href = '/saas-billing';
+        }
+      }
+    }
 
     if (error.response?.status === 401 && !isAuthEndpoint) {
       localStorage.removeItem('crm_token');
