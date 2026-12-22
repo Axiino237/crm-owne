@@ -22,6 +22,8 @@ const Plan = require('./Plan');
 const Subscription = require('./Subscription');
 const DocumentSignature = require('./DocumentSignature');
 const SalaryIncrement = require('./SalaryIncrement');
+const SaasInvoice = require('./SaasInvoice');
+const ContactInquiry = require('./ContactInquiry');
 
 // ---- Associations ----
 
@@ -117,6 +119,11 @@ Subscription.belongsTo(Plan, { foreignKey: 'planId', as: 'plan' });
 SalaryIncrement.belongsTo(User, { foreignKey: 'userId', as: 'user', onDelete: 'CASCADE', constraints: false });
 User.hasMany(SalaryIncrement, { foreignKey: 'userId', as: 'salaryIncrements', onDelete: 'CASCADE', constraints: false });
 
+// SaaS Invoice associations
+SaasInvoice.belongsTo(Organization, { foreignKey: 'organizationId', as: 'organization', constraints: false });
+SaasInvoice.belongsTo(Plan, { foreignKey: 'planId', as: 'plan', constraints: false });
+Organization.hasMany(SaasInvoice, { foreignKey: 'organizationId', as: 'invoices', constraints: false });
+
 module.exports = { 
-  User, Role, Permission, Organization, Company, Department, Lead, Project, DesignOrder, AuditLog, Attendance, LeaveRequest, AttendanceRegularization, Holiday, ChatServer, ChatMessage, PushSubscription, Expo, LeadStatus, Plan, Subscription, DocumentSignature, SalaryIncrement 
+  User, Role, Permission, Organization, Company, Department, Lead, Project, DesignOrder, AuditLog, Attendance, LeaveRequest, AttendanceRegularization, Holiday, ChatServer, ChatMessage, PushSubscription, Expo, LeadStatus, Plan, Subscription, DocumentSignature, SalaryIncrement, SaasInvoice, ContactInquiry 
 };

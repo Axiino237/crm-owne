@@ -6,9 +6,11 @@ const fs = require('fs');
 const { DesignOrder, Lead, User, Permission, Company } = require('../models');
 const { protect } = require('../middleware/auth');
 const { checkPermission } = require('../middleware/permission');
+const { requirePlanFeature } = require('../utils/subscriptionGuard');
 const { Op } = require('sequelize');
 
 router.use(protect);
+router.use(requirePlanFeature('design'));
 
 // Enforce organization & company isolation on all /:id DesignOrder routes
 router.param('id', async (req, res, next, id) => {

@@ -24,7 +24,13 @@ const truncate = (str, max = 10) => {
 };
 
 const ClosedSalesPage = () => {
-  const { hasPermission, user, selectedCompanyId, isModuleEnabled, getTerm } = useAuth();
+  const { hasPermission, user, selectedCompanyId, isModuleEnabled, getTerm, getCompanySettings, formatMoney } = useAuth();
+  const { currency, taxConfig } = getCompanySettings();
+  const formatCurrency = formatMoney;
+  const primaryTaxLabel = taxConfig?.primaryLabel || 'GST';
+  const primaryTaxRate = taxConfig?.primaryRate ?? 18;
+  const secondaryTaxLabel = taxConfig?.secondaryLabel || 'TDS';
+  const secondaryTaxRate = taxConfig?.secondaryRate ?? 2;
   const isSuper = user?.isSuperAdmin || user?.role?.level === 'super_admin';
 
   const [leads, setLeads] = useState([]);

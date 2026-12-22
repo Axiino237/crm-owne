@@ -2,13 +2,39 @@ import { useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import {
   RiVipCrownLine, RiBuilding2Line, RiTeamLine, RiLineChartLine,
-  RiCheckDoubleLine, RiRefreshLine, RiShieldCheckLine, RiTimeLine
+  RiCheckDoubleLine, RiRefreshLine, RiShieldCheckLine, RiTimeLine, RiFileList3Line, RiPrinterLine
 } from 'react-icons/ri';
 import AppLayout from '../../components/AppLayout';
 import api from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
 
 const formatINR = (v) => `₹${(parseFloat(v) || 0).toLocaleString('en-IN')}`;
+
+const AVAILABLE_PLAN_MODULES = [
+  { key: 'dashboard', label: 'Dashboard' },
+  { key: 'leads', label: 'Leads' },
+  { key: 'quotations', label: 'Quotations' },
+  { key: 'closed_sales', label: 'Closed Sales' },
+  { key: 'attendance', label: 'Attendance & Leave' },
+  { key: 'uam', label: 'Granular UAM' },
+  { key: 'design', label: 'Design / Operations' },
+  { key: 'performance', label: 'Performance' },
+  { key: 'leaderboard', label: 'Leaderboard' },
+  { key: 'vendor_payout', label: 'Expenses / Payouts' },
+  { key: 'chat', label: 'Team Chat & Calls' },
+  { key: 'audit_logs', label: 'Audit Logs' },
+  { key: 'esign', label: 'E-Sign' },
+  { key: 'api_webhooks', label: 'API & Webhooks' }
+];
+
+const loadRazorpayScript = () => new Promise((resolve) => {
+  if (typeof window !== 'undefined' && window.Razorpay) return resolve(true);
+  const script = document.createElement('script');
+  script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+  script.onload = () => resolve(true);
+  script.onerror = () => resolve(false);
+  document.body.appendChild(script);
+});
 
 const SaasConsolePage = ({ mode = 'billing' }) => {
   const { user, hasPermission } = useAuth();
@@ -26,6 +52,7 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
   // Tenant Billing State
   const [subData, setSubData] = useState(null);
   const [plans, setPlans] = useState([]);
+  const [invoices, setInvoices] = useState([]);
   const [usage, setUsage] = useState({ companies: 0, users: 0, leads: 0 });
   const [upgrading, setUpgrading] = useState(false);
 
@@ -49,7 +76,8 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
         maxLeads: editPlan.maxLeads,
         features: typeof editPlan.featuresText === 'string'
           ? editPlan.featuresText.split('\n').map(s => s.trim()).filter(Boolean)
-          : (editPlan.features || [])
+          : (editPlan.features || []),
+        allowedModules: Array.isArray(editPlan.allowedModules) ? editPlan.allowedModules : []
       };
       const res = await api.put(`/saas-admin/plans/${editPlan.id}`, payload);
       if (res.data?.success) {
@@ -71,12 +99,16 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
         const res = await api.get('/saas-admin/overview');
         if (res.data?.success) setOverview(res.data);
       } else {
-        const res = await api.get('/saas-admin/my-subscription');
-        if (res.data?.success) {
-          setSubData(res.data.subscription);
-          setPlans(res.data.plans || []);
-          setUsage(res.data.usage || { companies: 0, users: 0, leads: 0 });
+        const [subRes, invRes] = await Promise.all([
+          api.get('/saas-admin/my-subscription'),
+          api.get('/saas-admin/my-invoices').catch(() => ({ data: { invoices: [] } }))
+        ]);
+        if (subRes.data?.success) {
+          setSubData(subRes.data.subscription);
+          setPlans(subRes.data.plans || []);
+          setUsage(subRes.data.usage || { companies: 0, users: 0, leads: 0 });
         }
+        setInvoices(invRes.data?.invoices || []);
       }
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to load SaaS data');
@@ -93,16 +125,91 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
     if (!canEditBilling) return;
     setUpgrading(true);
     try {
-      const res = await api.put('/saas-admin/my-subscription', { planId, billingCycle });
-      if (res.data?.success) {
-        toast.success(res.data.message || 'Subscription updated!');
-        loadData();
+      if (isSuper) {
+        const res = await api.put('/saas-admin/my-subscription', { planId, billingCycle });
+        if (res.data?.success) {
+          toast.success(res.data.message || 'Subscription updated!');
+          loadData();
+        }
+        return;
       }
+
+      const loaded = await loadRazorpayScript();
+      if (!loaded) {
+        toast.error('Failed to load Razorpay checkout. Please check your internet connection.');
+        return;
+      }
+
+      const orderRes = await api.post('/saas-admin/checkout/create-order', { planId, billingCycle });
+      const data = orderRes.data;
+      if (!data?.success || !data?.orderId) {
+        toast.error(data?.message || 'Unable to initiate payment');
+        return;
+      }
+
+      await new Promise((resolve) => {
+        const rzp = new window.Razorpay({
+          key: data.keyId,
+          amount: data.amount,
+          currency: data.currency || 'INR',
+          name: 'Axiino CRM',
+          description: `${data.planName} (${data.billingCycle}) — Incl. 18% GST`,
+          order_id: data.orderId,
+          prefill: data.prefill || {},
+          theme: { color: '#6366f1' },
+          modal: { ondismiss: () => resolve() },
+          handler: async (response) => {
+            try {
+              const verifyRes = await api.post('/saas-admin/checkout/verify', {
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
+                planId,
+                billingCycle
+              });
+              if (verifyRes.data?.success) {
+                toast.success(verifyRes.data.message || 'Payment verified & plan activated!');
+                await loadData();
+              }
+            } catch (vErr) {
+              toast.error(vErr.response?.data?.message || 'Payment verification failed');
+            }
+            resolve();
+          }
+        });
+        rzp.open();
+      });
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to update plan');
+      toast.error(err.response?.data?.message || 'Failed to initiate checkout');
     } finally {
       setUpgrading(false);
     }
+  };
+
+  const handlePrintInvoice = (inv) => {
+    const win = window.open('', '_blank', 'width=760,height=680');
+    if (!win) return;
+    win.document.write(`
+      <html><head><title>Invoice ${inv.invoiceNumber}</title>
+      <style>body{font-family:Inter,Arial,sans-serif;padding:36px;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:24px}th,td{border:1px solid #cbd5e1;padding:10px;text-align:left}th{background:#f8fafc}</style>
+      </head><body>
+      <h2>Tax Invoice — ${inv.invoiceNumber}</h2>
+      <p><strong>Billed To:</strong> ${inv.organization?.name || user?.organization?.name || 'Customer'} (${inv.organization?.email || user?.email || ''})</p>
+      <p><strong>Date:</strong> ${inv.paidAt ? new Date(inv.paidAt).toLocaleDateString('en-IN') : ''} | <strong>Payment ID:</strong> ${inv.razorpayPaymentId || '—'}</p>
+      <table>
+        <thead><tr><th>Description</th><th>Billing Cycle</th><th>Base</th><th>GST (${inv.taxRate}%)</th><th>Total</th></tr></thead>
+        <tbody><tr>
+          <td>Axiino CRM — ${inv.plan?.name || 'Subscription'}</td>
+          <td style="text-transform:capitalize">${inv.billingCycle}</td>
+          <td>${formatINR(inv.baseAmount)}</td>
+          <td>${formatINR(inv.taxAmount)}</td>
+          <td><strong>${formatINR(inv.totalAmount)}</strong></td>
+        </tr></tbody>
+      </table>
+      <script>window.print();</script>
+      </body></html>
+    `);
+    win.document.close();
   };
 
   const handleTenantAction = async (orgId, payload) => {
@@ -119,6 +226,7 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
   };
 
   const currentPlan = subData?.plan;
+  const trialExpired = subData?.status === 'trialing' && subData?.trialEndsAt && new Date(subData.trialEndsAt) < new Date();
   const trialDaysLeft = subData?.trialEndsAt
     ? Math.max(0, Math.ceil((new Date(subData.trialEndsAt) - new Date()) / (1000 * 60 * 60 * 24)))
     : null;
@@ -338,9 +446,35 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
                           <input type="number" className="form-control" value={editPlan.maxLeads} onChange={e => setEditPlan(p => ({ ...p, maxLeads: e.target.value }))} required />
                         </div>
                       </div>
-                      <div className="form-group" style={{ marginBottom: 0 }}>
+                      <div className="form-group">
                         <label className="form-label">Features (one per line)</label>
                         <textarea className="form-control" rows={4} value={editPlan.featuresText} onChange={e => setEditPlan(p => ({ ...p, featuresText: e.target.value }))} />
+                      </div>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">Allowed Modules (Feature Gating)</label>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6, maxHeight: 150, overflowY: 'auto', padding: 10, borderRadius: 8, background: 'var(--bg-secondary)', border: '1px solid var(--border)' }}>
+                          {AVAILABLE_PLAN_MODULES.map(m => {
+                            const checked = Array.isArray(editPlan.allowedModules) && editPlan.allowedModules.includes(m.key);
+                            return (
+                              <label key={m.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    setEditPlan(p => {
+                                      const cur = Array.isArray(p.allowedModules) ? p.allowedModules : [];
+                                      return {
+                                        ...p,
+                                        allowedModules: checked ? cur.filter(x => x !== m.key) : [...cur, m.key]
+                                      };
+                                    });
+                                  }}
+                                />
+                                {m.label}
+                              </label>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
                     <div className="modal-footer">
@@ -366,8 +500,10 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
                     </span>
                   </div>
                   {subData?.status === 'trialing' && trialDaysLeft !== null && (
-                    <div style={{ fontSize: '0.8rem', color: '#f59e0b', marginTop: 4 }}>
-                      ⏳ {trialDaysLeft} day(s) remaining in your 14-day free trial
+                    <div style={{ fontSize: '0.8rem', color: trialExpired ? '#ef4444' : '#f59e0b', marginTop: 4, fontWeight: trialExpired ? 700 : 500 }}>
+                      {trialExpired
+                        ? '⚠️ Your 14-day free trial has expired — please choose a plan below to continue.'
+                        : `⏳ ${trialDaysLeft} day(s) remaining in your 14-day free trial`}
                     </div>
                   )}
                 </div>
@@ -409,10 +545,11 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
             </div>
 
             {/* Available Plans */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 18 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 18, marginBottom: 24 }}>
               {plans.map(p => {
-                const isCurrent = currentPlan?.id === p.id && subData?.status === 'active';
+                const isCurrent = currentPlan?.id === p.id && subData?.status === 'active' && subData?.billingCycle === billingCycle;
                 const price = billingCycle === 'yearly' ? p.yearlyPrice : p.monthlyPrice;
+                const totalWithGst = Math.round((billingCycle === 'yearly' ? price * 12 : price) * 1.18);
                 return (
                   <div key={p.id} className="card" style={{ padding: 22, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', border: isCurrent ? '1px solid var(--accent)' : undefined }}>
                     <div>
@@ -440,12 +577,59 @@ const SaasConsolePage = ({ mode = 'billing' }) => {
                         onClick={() => handleUpgrade(p.id)}
                         style={{ width: '100%' }}
                       >
-                        {isCurrent ? 'Active Plan' : `Switch to ${p.name}`}
+                        {isCurrent
+                          ? 'Active Plan'
+                          : isSuper
+                            ? `Switch to ${p.name}`
+                            : `Pay ${formatINR(totalWithGst)} (incl. GST) & Activate`}
                       </button>
                     )}
                   </div>
                 );
               })}
+            </div>
+
+            {/* Billing History & GST Invoices */}
+            <div className="card" style={{ padding: 20 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14, fontWeight: 800, fontSize: '0.95rem' }}>
+                <RiFileList3Line style={{ color: 'var(--accent)' }} /> Billing History & Tax Invoices
+              </div>
+              {invoices.length === 0 ? (
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', padding: '12px 0' }}>
+                  No paid invoices yet. Invoices will appear here automatically after online checkout.
+                </div>
+              ) : (
+                <div className="table-container">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Invoice #</th>
+                        <th>Plan</th>
+                        <th>Cycle</th>
+                        <th>Amount (incl. GST)</th>
+                        <th>Date</th>
+                        <th style={{ textAlign: 'right' }}>Receipt</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {invoices.map(inv => (
+                        <tr key={inv.id}>
+                          <td style={{ fontWeight: 700 }}>{inv.invoiceNumber}</td>
+                          <td>{inv.plan?.name || '—'}</td>
+                          <td style={{ textTransform: 'capitalize' }}>{inv.billingCycle}</td>
+                          <td style={{ fontWeight: 700 }}>{formatINR(inv.totalAmount)}</td>
+                          <td>{inv.paidAt ? new Date(inv.paidAt).toLocaleDateString('en-IN') : '—'}</td>
+                          <td style={{ textAlign: 'right' }}>
+                            <button className="btn btn-secondary" style={{ fontSize: '0.75rem', padding: '4px 10px' }} onClick={() => handlePrintInvoice(inv)}>
+                              <RiPrinterLine /> Print / PDF
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </>
         )}

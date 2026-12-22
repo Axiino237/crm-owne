@@ -170,6 +170,15 @@ const AttendancePage = () => {
   const leaves = summaryData?.leaves || [];
   const holidays = summaryData?.holidays || [];
   const hasTeamAccess = summaryData?.hasTeamAccess || false;
+  const hrPolicy = summaryData?.hrPolicy || {
+    shiftStartTime: '09:30:00',
+    shiftEndTime: '18:30:00',
+    lateStartTime: '09:30:59',
+    criticalLateTime: '09:45:00',
+    weekOffDays: [0],
+    lateToCutCount: 5
+  };
+  const weekOffDays = Array.isArray(hrPolicy.weekOffDays) ? hrPolicy.weekOffDays : [0];
 
   // Synchronize server time and calendar month/year from summaryData
   const syncedServerRef = useRef(false);
@@ -437,7 +446,7 @@ const AttendancePage = () => {
       minute: '2-digit',
       second: '2-digit'
     });
-    return timeStr > '09:30:59';
+    return timeStr > (hrPolicy.lateStartTime || '09:30:59');
   })();
 
   // Handle check-in
@@ -587,14 +596,14 @@ const AttendancePage = () => {
       return { type: 'holiday', label: `Holiday: ${holiday.name}`, color: '#c084fc', typeCode: holiday.type };
     }
 
-    // 2. Check attendance logs (If checked in on Sunday, record and show attendance!)
+    // 2. Check attendance logs (If checked in on Week-Off, record and show attendance!)
     const log = logs.find(l => l.date === dateStr);
     const checkDate = new Date(currentYear, currentMonth - 1, day);
-    const isSunday = checkDate.getDay() === 0;
+    const isSunday = weekOffDays.includes(checkDate.getDay());
 
     if (log) {
       const duration = log.checkOut ? calculateDuration(log.checkIn, log.checkOut) : 'Active';
-      if (log.status === 'present') return { type: 'present', label: isSunday ? `Sunday Duty (${formatTime(log.checkIn)})` : `Present (${formatTime(log.checkIn)})`, color: 'var(--success)', duration };
+      if (log.status === 'present') return { type: 'present', label: isSunday ? `Week-Off Duty (${formatTime(log.checkIn)})` : `Present (${formatTime(log.checkIn)})`, color: 'var(--success)', duration };
       if (log.status === 'late') return { type: 'late', label: `Late Arrival (${formatTime(log.checkIn)})`, color: '#f59e0b', duration };
       if (log.status === 'on_leave') return { type: 'leave', label: 'On Leave', color: '#38bdf8' };
       if (log.status === 'half_day') return { type: 'half_day', label: 'Half Day Leave', color: '#e0f2fe' };
@@ -612,9 +621,9 @@ const AttendancePage = () => {
       return { type: statusType, label: statusLabel, color: statusColor };
     }
 
-    // 4. Sundays are default Leave / Weekly Off unless checked in
+    // 4. Configured Week-Offs are default Leave / Weekly Off unless checked in
     if (isSunday) {
-      return { type: 'sunday', label: 'Sunday (Off)', color: '#a5b4fc', bg: 'rgba(99, 102, 241, 0.08)' };
+      return { type: 'sunday', label: 'Week Off', color: '#a5b4fc', bg: 'rgba(99, 102, 241, 0.08)' };
     }
 
     // 5. Future dates
@@ -643,23 +652,23 @@ const AttendancePage = () => {
               </h3>
               <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
                 <div style={{ background: 'var(--bg-secondary)', padding: '6px 12px', borderRadius: 6, fontSize: '0.78rem', color: 'var(--accent)', fontWeight: 700, border: '1px solid var(--border)' }}>
-                  ⏰ Office Shift: 09:30 AM - 06:30 PM
+                  ⏰ Shift: {formatTime(hrPolicy.shiftStartTime || '09:30:00')} - {formatTime(hrPolicy.shiftEndTime || '18:30:00')}
                 </div>
                 <div style={{ background: 'var(--bg-secondary)', padding: '6px 12px', borderRadius: 6, fontSize: '0.78rem', color: 'var(--text-primary)', fontWeight: 700, border: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 6 }}>
                   <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981', display: 'inline-block', boxShadow: '0 0 6px #10b981' }} />
-                  <span>Live IST: </span>
+                  <span>Live Time: </span>
                   <span style={{ fontFamily: 'monospace', color: 'var(--accent)', fontSize: '0.82rem' }}>{liveTimeString}</span>
                 </div>
                 {!todayLog && (
                   <span className={`badge ${isPastShiftStart ? 'badge-warning' : 'badge-success'}`} style={{ fontSize: '0.7rem', padding: '4px 8px', textTransform: 'uppercase', fontWeight: 700 }}>
-                    {isPastShiftStart ? '⚠️ Late Window (> 09:30 AM)' : '✅ On-Time Window'}
+                    {isPastShiftStart ? `⚠️ Late Window (> ${formatTime(hrPolicy.lateStartTime || '09:30:59')})` : '✅ On-Time Window'}
                   </span>
                 )}
               </div>
               <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: 20 }}>
                 {isPastShiftStart && !todayLog 
-                  ? 'Current time has exceeded 09:30 AM. Checking in now will be recorded as Late arrival.'
-                  : 'Check-in daily before 09:30 AM to avoid late check-in marking.'}
+                  ? `Current time has exceeded ${formatTime(hrPolicy.lateStartTime || '09:30:59')}. Checking in now will be recorded as Late arrival.`
+                  : `Check-in daily before ${formatTime(hrPolicy.lateStartTime || '09:30:59')} to avoid late check-in marking.`}
               </p>
             </div>
 

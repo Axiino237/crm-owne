@@ -3,12 +3,14 @@ const router = express.Router();
 const { Op } = require('sequelize');
 const { User, Role, Department, Organization, Company, Attendance, LeaveRequest, Holiday, Permission, SalaryIncrement } = require('../models');
 const { protect } = require('../middleware/auth');
+const { requirePlanFeature } = require('../utils/subscriptionGuard');
 const { getDeptHeadScope } = require('../utils/departmentScope');
 const { calculateMonthlyPayroll } = require('../utils/payrollCalculator');
 const { resolveHrPolicy } = require('../utils/hrPolicyResolver');
 const { resolveEffectiveBaseSalary } = require('../utils/salaryResolver');
 
 router.use(protect);
+router.use(requirePlanFeature('uam'));
 
 // @desc   Get monthly payslips scoped by UAM permissions and companyId
 // @route  GET /api/payslips

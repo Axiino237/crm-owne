@@ -152,6 +152,37 @@ const INDUSTRY_PRESETS = {
       { key: 'stall_size', label: 'Dimensions / Sq.mtr', type: 'text', required: false },
       { key: 'material_spec', label: 'Material Spec', type: 'text', required: false }
     ]
+  },
+  healthcare: {
+    label: 'Healthcare & Clinics',
+    terminology: {
+      sourceLabel: 'Referral / Department',
+      opsLabel: 'Care & Diagnostics',
+      targetDateLabel: 'Appointment Date',
+      dealLabel: 'Treatments Closed',
+      expenseLabel: 'Doctor / Lab Payout',
+      entityLabel: 'Patient / Client',
+      opsSpecsLabel: 'Clinical Notes',
+      assigneeLabel: 'Care Coordinator',
+      opsOwnerLabel: 'Front Desk'
+    },
+    enabledModules: {
+      dashboard: true, leads: true, quotations: true, performance: true,
+      leaderboard: true, closed_sales: true, vendor_payout: true,
+      design: false, attendance: true, chat: true, uam: true
+    },
+    leadStatuses: [
+      { value: 'new', label: 'New Inquiry', color: '#06b6d4' },
+      { value: 'appointment_booked', label: 'Appointment Booked', color: '#818cf8' },
+      { value: 'consultation_done', label: 'Consultation Done', color: '#f59e0b' },
+      { value: 'quote_sent', label: 'Estimate Shared', color: '#a855f7' },
+      { value: 'converted', label: 'Treatment Confirmed', color: '#10b981' },
+      { value: 'not_interested', label: 'Cancelled', color: '#94a3b8' }
+    ],
+    leadFields: [
+      { key: 'patient_age', label: 'Age', type: 'number', required: false },
+      { key: 'specialty', label: 'Specialty / Treatment', type: 'text', required: false }
+    ]
   }
 };
 

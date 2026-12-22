@@ -7,6 +7,18 @@ const { checkPermission } = require('../middleware/permission');
 
 router.use(protect);
 
+const isWithinCompanyScope = (req, targetUser) => {
+  if (req.user.isSuperAdmin) return true;
+  if (req.user.role?.level !== 'company_admin') return true;
+  const callerCompIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+    ? req.user.companyIds
+    : (req.user.companyId ? [req.user.companyId] : []);
+  const targetCompIds = Array.isArray(targetUser.companyIds) && targetUser.companyIds.length > 0
+    ? targetUser.companyIds
+    : (targetUser.companyId ? [targetUser.companyId] : []);
+  return targetCompIds.some(cid => callerCompIds.includes(cid));
+};
+
 // GET /api/uam/users
 router.get('/users', checkPermission('uam', 'users-list', 'canView'), async (req, res) => {
   try {
@@ -135,6 +147,9 @@ router.get('/users/:id', checkPermission('uam', 'users-list', 'canView'), async 
     if (!req.user.isSuperAdmin && (!req.user.organizationId || user.organizationId !== req.user.organizationId)) {
       return res.status(403).json({ success: false, message: 'Access denied: User belongs to another organization' });
     }
+    if (!isWithinCompanyScope(req, user)) {
+      return res.status(403).json({ success: false, message: 'Access denied: User belongs to another company' });
+    }
     res.json({ success: true, user });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error', error: error.message });
@@ -256,6 +271,9 @@ router.put('/users/:id', checkPermission('uam', 'users-list', 'canEdit'), async 
     if (!req.user.isSuperAdmin && (!req.user.organizationId || user.organizationId !== req.user.organizationId)) {
       return res.status(403).json({ success: false, message: 'Access denied: You cannot edit users from another organization' });
     }
+    if (!isWithinCompanyScope(req, user)) {
+      return res.status(403).json({ success: false, message: 'Access denied: User belongs to another company' });
+    }
     if (!req.user.isSuperAdmin && req.user.role?.level === 'company_admin' && req.user.companyId) {
       const userComps = Array.isArray(user.companyIds) && user.companyIds.length > 0 ? user.companyIds : (user.companyId ? [user.companyId] : []);
       if (!userComps.includes(req.user.companyId)) {
@@ -294,6 +312,21 @@ router.put('/users/:id', checkPermission('uam', 'users-list', 'canEdit'), async 
     if (roleId) updates.roleId = roleId;
     if (req.user.isSuperAdmin && organizationId !== undefined) updates.organizationId = organizationId || null;
     
+    if (!req.user.isSuperAdmin && req.user.role?.level === 'company_admin') {
+      const callerCompIds = Array.isArray(req.user.companyIds) && req.user.companyIds.length > 0
+        ? req.user.companyIds
+        : (req.user.companyId ? [req.user.companyId] : []);
+      if (companyIds !== undefined) {
+        const nextCompanyIds = Array.isArray(companyIds) ? Array.from(new Set(companyIds.filter(Boolean))) : (companyId ? [companyId] : []);
+        const filtered = nextCompanyIds.filter(cid => callerCompIds.includes(cid));
+        if (filtered.length !== nextCompanyIds.length) {
+          return res.status(403).json({ success: false, message: 'Access denied: Cannot assign user to another company' });
+        }
+      } else if (companyId !== undefined && companyId && !callerCompIds.includes(companyId)) {
+        return res.status(403).json({ success: false, message: 'Access denied: Cannot assign user to another company' });
+      }
+    }
+
     if (companyIds !== undefined) {
       const nextCompanyIds = Array.isArray(companyIds) ? Array.from(new Set(companyIds.filter(Boolean))) : (companyId ? [companyId] : []);
       updates.companyIds = nextCompanyIds;
@@ -369,6 +402,9 @@ router.patch('/users/:id/attendance-requirement', checkPermission('uam', 'users-
 
     if (!req.user.isSuperAdmin && (!req.user.organizationId || user.organizationId !== req.user.organizationId)) {
       return res.status(403).json({ success: false, message: 'Access denied: You cannot edit users from another organization' });
+    }
+    if (!isWithinCompanyScope(req, user)) {
+      return res.status(403).json({ success: false, message: 'Access denied: User belongs to another company' });
     }
 
     const { attendanceRequired } = req.body;
@@ -471,6 +507,9 @@ router.get('/users/:id/increments', checkPermission('uam', 'users-list', 'canVie
     if (!req.user.isSuperAdmin && (!req.user.organizationId || user.organizationId !== req.user.organizationId)) {
       return res.status(403).json({ success: false, message: 'Access denied' });
     }
+    if (!isWithinCompanyScope(req, user)) {
+      return res.status(403).json({ success: false, message: 'Access denied: User belongs to another company' });
+    }
     const increments = await SalaryIncrement.findAll({
       where: { userId: user.id },
       order: [['effectiveFrom', 'ASC'], ['createdAt', 'ASC']]
@@ -540,10 +579,13 @@ router.post('/users/:id/increments', checkPermission('uam', 'users-list', 'canEd
 // DELETE /api/uam/users/:id/increments/:incId
 router.delete('/users/:id/increments/:incId', checkPermission('uam', 'users-list', 'canEdit'), async (req, res) => {
   try {
-    const user = await User.findByPk(req.params.id, { attributes: ['id', 'organizationId'] });
+    const user = await User.findByPk(req.params.id, { attributes: ['id', 'organizationId', 'companyId', 'companyIds'] });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
     if (!req.user.isSuperAdmin && (!req.user.organizationId || user.organizationId !== req.user.organizationId)) {
       return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+    if (!isWithinCompanyScope(req, user)) {
+      return res.status(403).json({ success: false, message: 'Access denied: User belongs to another company' });
     }
     const deleted = await SalaryIncrement.destroy({ where: { id: req.params.incId, userId: user.id } });
     if (!deleted) return res.status(404).json({ success: false, message: 'Increment record not found' });

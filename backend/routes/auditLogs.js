@@ -3,9 +3,11 @@ const router = express.Router();
 const { AuditLog } = require('../models');
 const { protect } = require('../middleware/auth');
 const { checkPermission } = require('../middleware/permission');
+const { requirePlanFeature } = require('../utils/subscriptionGuard');
 const { Op } = require('sequelize');
 
 router.use(protect);
+router.use(requirePlanFeature('audit_logs'));
 
 // @desc   Get audit logs
 // @route  GET /api/audit-logs

@@ -1,9 +1,11 @@
 const express = require('express');
+const crypto = require('crypto');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 const { sequelize } = require('../config/db');
-const { Plan, Subscription, Organization, Company, Department, Role, Permission, User, LeadStatus } = require('../models');
+const { Plan, Subscription, Organization, Company, Department, Role, Permission, User, LeadStatus, SaasInvoice, ContactInquiry } = require('../models');
 const { INDUSTRY_PRESETS, getIndustryPreset } = require('../utils/industryPresets');
+const { getPlanAllowedModules, ALL_MANAGED_MODULES, syncOrgEntitlements } = require('../utils/planEntitlements');
 
 // @desc   Get active SaaS plans & available industry presets (Public)
 // @route  GET /api/public/plans
@@ -50,6 +52,10 @@ router.post('/signup', async (req, res) => {
     }
 
     const cleanEmail = String(email).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      await t.rollback();
+      return res.status(400).json({ success: false, message: 'Please enter a valid email address' });
+    }
     const existing = await User.findOne({ where: { email: cleanEmail }, transaction: t });
     if (existing) {
       await t.rollback();
@@ -88,7 +94,17 @@ router.post('/signup', async (req, res) => {
       currentPeriodEnd: trialEnd
     }, { transaction: t });
 
-    // 3. First Company with Industry Preset
+    // 3. First Company with Industry Preset + Plan Module Entitlements
+    const allowedSet = new Set(getPlanAllowedModules(plan));
+    const gatedEnabledModules = {};
+    for (const mod of ALL_MANAGED_MODULES) {
+      if (!allowedSet.has(mod)) {
+        gatedEnabledModules[mod] = false;
+      } else {
+        gatedEnabledModules[mod] = preset.enabledModules?.[mod] !== false;
+      }
+    }
+
     const company = await Company.create({
       name: cleanCompanyName,
       organizationId: org.id,
@@ -96,7 +112,7 @@ router.post('/signup', async (req, res) => {
       phone: phone || null,
       industryType: INDUSTRY_PRESETS[industryType] ? industryType : 'general',
       terminology: preset.terminology,
-      enabledModules: preset.enabledModules,
+      enabledModules: gatedEnabledModules,
       leadFields: preset.leadFields,
       isActive: true
     }, { transaction: t });
@@ -138,7 +154,8 @@ router.post('/signup', async (req, res) => {
     for (const [mod, screens] of Object.entries(MODULE_SCREENS)) {
       if (mod === 'organizations') continue; // Platform Super Admin only
       for (const scr of screens) {
-        if (scr === 'saas-tenants' || scr === 'audit-logs-list') continue;
+        if (scr === 'saas-tenants') continue;
+        if (scr === 'audit-logs-list' && !allowedSet.has('audit_logs')) continue;
         permRows.push({
           roleId: orgAdminRole.id,
           module: mod,
@@ -207,18 +224,117 @@ router.post('/signup', async (req, res) => {
   }
 });
 
-// @desc   Public Contact Us inquiry submission
+// @desc   Public Contact Us inquiry submission (Persisted to DB + optional email)
 // @route  POST /api/public/contact
 router.post('/contact', async (req, res) => {
   try {
-    const { name, email, phone, message } = req.body;
+    const { name, email, phone, companyName, message } = req.body;
     if (!name || !email || !message) {
       return res.status(400).json({ success: false, message: 'Name, email, and message are required' });
     }
-    console.log(`📩 [Contact Us] From ${name} <${email}> (${phone || 'no phone'}): ${message}`);
-    res.json({ success: true, message: 'Thank you! Our team received your message and will contact you shortly.' });
+    const cleanEmail = String(email).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid email address' });
+    }
+
+    const inquiry = await ContactInquiry.create({
+      name: String(name).trim().slice(0, 150),
+      email: cleanEmail.slice(0, 150),
+      phone: phone ? String(phone).trim().slice(0, 40) : null,
+      companyName: companyName ? String(companyName).trim().slice(0, 180) : null,
+      message: String(message).trim()
+    });
+
+    if (process.env.EMAIL_HOST && process.env.EMAIL_USER && process.env.EMAIL_PASS) {
+      try {
+        const nodemailer = require('nodemailer');
+        const transporter = nodemailer.createTransport({
+          host: process.env.EMAIL_HOST,
+          port: parseInt(process.env.EMAIL_PORT || '587', 10),
+          secure: process.env.EMAIL_SECURE === 'true',
+          auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS }
+        });
+        await transporter.sendMail({
+          from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
+          to: process.env.EMAIL_USER,
+          subject: `[Axiino CRM Inquiry] ${inquiry.name} (${inquiry.companyName || 'Lead'})`,
+          text: `Name: ${inquiry.name}\nEmail: ${inquiry.email}\nPhone: ${inquiry.phone || 'N/A'}\nCompany: ${inquiry.companyName || 'N/A'}\n\nMessage:\n${inquiry.message}`
+        });
+      } catch (mailErr) {
+        console.warn('Contact inquiry email skipped:', mailErr.message);
+      }
+    }
+
+    res.json({ success: true, id: inquiry.id, message: 'Thank you! Our team received your message and will contact you shortly.' });
   } catch (err) {
     res.status(500).json({ success: false, message: 'Failed to submit contact form', error: err.message });
+  }
+});
+
+// @desc   Razorpay Webhook Receiver (payment.captured / payment.failed)
+// @route  POST /api/public/webhooks/razorpay
+router.post('/webhooks/razorpay', async (req, res) => {
+  try {
+    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+    if (!webhookSecret) {
+      return res.status(503).json({ success: false, message: 'Webhook secret not configured' });
+    }
+    const signature = req.headers['x-razorpay-signature'];
+    const rawBody = req.rawBody || JSON.stringify(req.body);
+    if (!signature || !rawBody) {
+      return res.status(400).json({ success: false, message: 'Missing signature or payload' });
+    }
+
+    const expected = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
+    const sigBuf = Buffer.from(String(signature), 'utf8');
+    const expBuf = Buffer.from(expected, 'utf8');
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return res.status(400).json({ success: false, message: 'Invalid webhook signature' });
+    }
+
+    const event = req.body?.event;
+    const paymentEntity = req.body?.payload?.payment?.entity;
+    const orderId = paymentEntity?.order_id;
+    const paymentId = paymentEntity?.id;
+
+    if (event === 'payment.captured' && orderId) {
+      const invoice = await SaasInvoice.findOne({ where: { razorpayOrderId: orderId } });
+      if (invoice && invoice.status !== 'paid') {
+        const plan = await Plan.findByPk(invoice.planId);
+        const now = new Date();
+        const periodDays = invoice.billingCycle === 'yearly' ? 365 : 30;
+        const end = new Date(now.getTime() + periodDays * 24 * 60 * 60 * 1000);
+        await invoice.update({
+          razorpayPaymentId: paymentId,
+          status: 'paid',
+          paidAt: now,
+          periodStart: now,
+          periodEnd: end
+        });
+        await Organization.update({ isActive: true }, { where: { id: invoice.organizationId } });
+        const sub = await Subscription.findOne({ where: { organizationId: invoice.organizationId } });
+        if (sub && plan) {
+          await sub.update({
+            planId: plan.id,
+            billingCycle: invoice.billingCycle,
+            status: 'active',
+            currentPeriodStart: now,
+            currentPeriodEnd: end
+          });
+          await syncOrgEntitlements(invoice.organizationId, plan);
+        }
+      }
+    } else if (event === 'payment.failed' && orderId) {
+      const invoice = await SaasInvoice.findOne({ where: { razorpayOrderId: orderId } });
+      if (invoice && invoice.status === 'pending') {
+        await invoice.update({ status: 'failed' });
+      }
+    }
+
+    res.json({ received: true });
+  } catch (err) {
+    console.error('Razorpay webhook error:', err);
+    res.status(500).json({ success: false, message: 'Webhook processing failed' });
   }
 });
 

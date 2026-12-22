@@ -77,6 +77,8 @@ const emitChatMessage = (req, msg) => {
 };
 
 router.use(protect);
+const { requirePlanFeature } = require('../utils/subscriptionGuard');
+router.use(requirePlanFeature('chat'));
 
 // @desc   Get WhatsApp-style unread message counts for current user grouped by sender
 // @route  GET /api/chat/unread-counts

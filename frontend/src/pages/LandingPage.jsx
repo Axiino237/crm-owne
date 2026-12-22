@@ -936,6 +936,7 @@ const LandingPage = () => {
                 <option value="real_estate">Industry: Real Estate & Builders</option>
                 <option value="matrimony">Industry: Matrimony & Matchmaking</option>
                 <option value="tech">Industry: Tech / IT & Agencies</option>
+                <option value="healthcare">Industry: Healthcare & Clinics</option>
                 <option value="fabrication">Industry: Fabrication, Interior & Expo</option>
               </select>
               <input

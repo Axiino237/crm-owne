@@ -50,6 +50,14 @@ io.use(async (socket, next) => {
       return next(new Error('Authentication error: Invalid or inactive user'));
     }
 
+    if (!user.isSuperAdmin && user.organizationId) {
+      const { verifyOrgSubscriptionAccess } = require('./utils/subscriptionGuard');
+      const access = await verifyOrgSubscriptionAccess(user.organizationId);
+      if (!access.allowed) {
+        return next(new Error(access.message || 'Organization subscription inactive'));
+      }
+    }
+
     socket.user = user;
     next();
   } catch (err) {
@@ -80,8 +88,18 @@ io.on('connection', (socket) => {
     socket.join(`company_${socket.user.companyId}`);
   }
 
+  // Helper: verify target user belongs to same organization before WebRTC signaling or Push
+  const isSameOrgUser = async (targetUserId) => {
+    if (!targetUserId) return false;
+    if (socket.user.isSuperAdmin) return true;
+    const { User } = require('./models');
+    const target = await User.findByPk(targetUserId, { attributes: ['id', 'organizationId', 'isActive'] });
+    return Boolean(target && target.isActive && String(target.organizationId) === String(socket.user.organizationId));
+  };
+
   // 🎥 WebRTC Video & Audio Call Signaling
   socket.on('call:initiate', async ({ receiverId, callType = 'video', channelId }) => {
+    if (!(await isSameOrgUser(receiverId))) return;
     const caller = socket.user;
     activeCallPairs.set(socket.id, receiverId);
 
@@ -126,7 +144,8 @@ io.on('connection', (socket) => {
     }
   };
 
-  socket.on('call:accept', ({ callerId }) => {
+  socket.on('call:accept', async ({ callerId }) => {
+    if (!(await isSameOrgUser(callerId))) return;
     activeCallPairs.set(socket.id, callerId);
 
     io.to(`user_${callerId}`).emit('call:accepted', {
@@ -135,7 +154,8 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('call:reject', ({ callerId, reason }) => {
+  socket.on('call:reject', async ({ callerId, reason }) => {
+    if (!(await isSameOrgUser(callerId))) return;
     activeCallPairs.delete(socket.id);
     clearActiveCall(socket.user.id, callerId);
 
@@ -146,7 +166,8 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('call:end', ({ targetUserId }) => {
+  socket.on('call:end', async ({ targetUserId }) => {
+    if (!(await isSameOrgUser(targetUserId))) return;
     activeCallPairs.delete(socket.id);
     clearActiveCall(socket.user.id, targetUserId);
 
@@ -157,8 +178,8 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('call:signal', ({ targetUserId, signal }) => {
-    if (targetUserId) {
+  socket.on('call:signal', async ({ targetUserId, signal }) => {
+    if (targetUserId && (await isSameOrgUser(targetUserId))) {
       io.to(`user_${targetUserId}`).emit('call:signal', {
         fromUserId: socket.user.id,
         signal
@@ -204,7 +225,12 @@ app.use(cors({
   origin: corsOriginValidator,
   credentials: true
 }));
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({
+  limit: '5mb',
+  verify: (req, _res, buf) => {
+    req.rawBody = buf.toString('utf8');
+  }
+}));
 app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 
 const authLimiter = rateLimit({
@@ -389,6 +415,7 @@ const startServer = async () => {
 
       // Seed default SaaS Plans idempotently
       const { Plan } = require('./models');
+      const { DEFAULT_PLAN_MODULES } = require('./utils/planEntitlements');
       const defaultPlans = [
         {
           code: 'starter',
@@ -399,6 +426,7 @@ const startServer = async () => {
           maxCompanies: 1,
           maxUsers: 15,
           maxLeads: 5000,
+          allowedModules: DEFAULT_PLAN_MODULES.starter,
           features: ['1 Company Workspace', 'Up to 15 Active Users', 'Leads, Follow-ups & Quotations', 'Attendance & Leave Portal']
         },
         {
@@ -410,6 +438,7 @@ const startServer = async () => {
           maxCompanies: 2,
           maxUsers: 50,
           maxLeads: 25000,
+          allowedModules: DEFAULT_PLAN_MODULES.growth,
           features: ['Up to 2 Companies in 1 Org', 'Up to 50 Active Users', 'Full Granular UAM', 'Automated Payroll & PDF Payslips', 'Operations & Team Chat']
         },
         {
@@ -421,6 +450,7 @@ const startServer = async () => {
           maxCompanies: -1,
           maxUsers: -1,
           maxLeads: -1,
+          allowedModules: DEFAULT_PLAN_MODULES.enterprise,
           features: ['Unlimited Companies & Users', 'White-Label Domain & Branding', 'Dedicated Backups & Priority SLA']
         }
       ];

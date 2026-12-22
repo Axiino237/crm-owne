@@ -368,7 +368,8 @@ router.get('/my-summary', async (req, res) => {
       normalLateCount,
       latePenaltyUnits,
       lateQuotaDeductionDays,
-      lateSalaryDeductionDays
+      lateSalaryDeductionDays,
+      hrPolicy
     });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server error retrieving summary', error: error.message });
@@ -525,19 +526,26 @@ router.get('/team-today', async (req, res) => {
       date: { [Op.between]: [effectiveStartDate, effectiveEndDate] }
     };
     if (req.user.organizationId && !req.user.isSuperAdmin) {
-      holidayWhere[Op.or] = [{ organizationId: req.user.organizationId }, { organizationId: null }];
+      holidayWhere[Op.and] = [
+        { [Op.or]: [{ organizationId: req.user.organizationId }, { organizationId: null }] },
+        req.user.companyId ? { [Op.or]: [{ companyId: req.user.companyId }, { companyId: null }] } : {}
+      ];
     }
     const holidays = await Holiday.findAll({ where: holidayWhere, raw: true });
     const holidayMap = new Map();
     holidays.forEach(h => holidayMap.set(String(h.date), h));
 
+    const { resolveHrPolicy } = require('../utils/hrPolicyResolver');
+    const teamHrPolicy = await resolveHrPolicy(req.user.organizationId, req.user.companyId);
+    const weekOffDays = Array.isArray(teamHrPolicy.weekOffDays) ? teamHrPolicy.weekOffDays : [0];
+
     let teamAttendance = [];
 
     if (!isRange) {
-      // Check if effectiveStartDate is Sunday (all Sundays are leave/off unless checked in)
+      // Check if effectiveStartDate is a configured Week-Off day
       const [sYear, sMonth, sDay] = effectiveStartDate.split('-').map(Number);
       const dayOfWeek = new Date(sYear, sMonth - 1, sDay).getDay();
-      const isSunday = dayOfWeek === 0;
+      const isSunday = weekOffDays.includes(dayOfWeek);
       const holiday = holidayMap.get(effectiveStartDate);
 
       // Single Day mapping: show all scoped users

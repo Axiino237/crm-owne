@@ -44,6 +44,10 @@ const Plan = sequelize.define('Plan', {
     type: DataTypes.JSONB,
     defaultValue: []
   },
+  allowedModules: {
+    type: DataTypes.JSONB,
+    defaultValue: null
+  },
   isActive: {
     type: DataTypes.BOOLEAN,
     defaultValue: true

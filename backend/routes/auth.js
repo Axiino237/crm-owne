@@ -12,6 +12,7 @@ const avatarUploadDir = path.join(__dirname, '../uploads/avatars');
 if (!fs.existsSync(avatarUploadDir)) {
   fs.mkdirSync(avatarUploadDir, { recursive: true });
 }
+const otpAttemptMap = new Map();
 
 // @route   POST /api/auth/login
 router.post('/login', async (req, res) => {
@@ -24,7 +25,7 @@ router.post('/login', async (req, res) => {
       where: { email: email.toLowerCase() },
       include: [
         { model: Role, as: 'role' },
-        { model: Organization, as: 'organization', attributes: ['id', 'name', 'code'] },
+        { model: Organization, as: 'organization', attributes: ['id', 'name', 'code', 'isActive'] },
         { model: Company, as: 'company', attributes: ['id', 'name', 'code'] },
         { model: Department, as: 'department', attributes: ['id', 'name', 'code'] }
       ]
@@ -35,6 +36,9 @@ router.post('/login', async (req, res) => {
 
     if (!user.isActive)
       return res.status(401).json({ success: false, message: 'Account is deactivated. Contact admin.' });
+
+    if (!user.isSuperAdmin && user.organization && user.organization.isActive === false)
+      return res.status(403).json({ success: false, message: 'Organization is suspended. Please contact support.' });
 
     user.lastLogin = new Date();
     await user.save({ fields: ['lastLogin'] });
@@ -86,6 +90,7 @@ router.post('/forgot-password', async (req, res) => {
     const otpExpiry = new Date(Date.now() + 10 * 60 * 1000);
 
     await user.update({ resetOTP: otp, resetOTPExpiry: otpExpiry, resetOTPVerified: false });
+    otpAttemptMap.delete(user.email);
 
     try {
       const isSecure = Number(process.env.EMAIL_PORT) === 465 || process.env.EMAIL_SECURE === 'true';
@@ -123,8 +128,17 @@ router.post('/verify-otp', async (req, res) => {
     if (user.resetOTPExpiry < new Date())
       return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
 
-    if (user.resetOTP !== otp)
+    const attempts = (otpAttemptMap.get(user.email) || 0) + 1;
+    if (user.resetOTP !== otp) {
+      otpAttemptMap.set(user.email, attempts);
+      if (attempts >= 5) {
+        await user.update({ resetOTP: null, resetOTPExpiry: null });
+        otpAttemptMap.delete(user.email);
+        return res.status(429).json({ success: false, message: 'Too many invalid OTP attempts. Please request a new OTP.' });
+      }
       return res.status(400).json({ success: false, message: 'Invalid OTP' });
+    }
+    otpAttemptMap.delete(user.email);
 
     const resetToken = crypto.randomBytes(32).toString('hex');
     await user.update({

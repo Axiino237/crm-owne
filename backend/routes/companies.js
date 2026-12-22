@@ -105,7 +105,7 @@ router.get('/all', async (req, res) => {
 
     const companies = await Company.findAll({
       where,
-      attributes: ['id', 'name', 'code', 'organizationId', 'leadFields', 'leadStatuses', 'enabledModules', 'industryType', 'terminology', 'hrPolicy'],
+      attributes: ['id', 'name', 'code', 'organizationId', 'leadFields', 'leadStatuses', 'enabledModules', 'industryType', 'terminology', 'hrPolicy', 'currency', 'locale', 'timezone', 'taxConfig'],
       include: [{
         model: LeadStatus,
         as: 'statuses',
@@ -363,7 +363,7 @@ router.post('/', adminOnly, checkPermission('companies', 'companies-list', 'canC
     if (!req.user.isSuperAdmin && !['super_admin', 'org_admin'].includes(req.user.role?.level)) {
       return res.status(403).json({ success: false, message: 'Access denied: Only Organization Admin or Super Admin can create companies' });
     }
-    const { name, code, organizationId, description, address, phone, email, website, enabledModules, industryType, terminology, hrPolicy } = req.body;
+    const { name, code, organizationId, description, address, phone, email, website, enabledModules, industryType, terminology, hrPolicy, currency, locale, timezone, taxConfig } = req.body;
     const targetOrgId = req.user.isSuperAdmin ? organizationId : req.user.organizationId;
     if (!name || !targetOrgId) {
       return res.status(400).json({ success: false, message: 'Name and organization are required' });
@@ -376,7 +376,18 @@ router.post('/', adminOnly, checkPermission('companies', 'companies-list', 'canC
     }
 
     const { getIndustryPreset } = require('../utils/industryPresets');
+    const { getPlanAllowedModules, ALL_MANAGED_MODULES } = require('../utils/planEntitlements');
     const preset = getIndustryPreset(industryType || 'general');
+
+    let finalModules = enabledModules || preset.enabledModules;
+    if (quota.plan) {
+      const allowedSet = new Set(getPlanAllowedModules(quota.plan));
+      const gated = {};
+      for (const mod of ALL_MANAGED_MODULES) {
+        gated[mod] = allowedSet.has(mod) ? (finalModules?.[mod] !== false) : false;
+      }
+      finalModules = gated;
+    }
 
     const company = await Company.create({
       name,
@@ -385,10 +396,31 @@ router.post('/', adminOnly, checkPermission('companies', 'companies-list', 'canC
       description, address, phone, email, website,
       industryType: industryType || 'general',
       terminology: terminology || preset.terminology,
-      enabledModules: enabledModules || preset.enabledModules,
+      enabledModules: finalModules,
+      leadFields: preset.leadFields || [],
       hrPolicy: hrPolicy || null,
+      currency: currency || 'INR',
+      locale: locale || 'en-IN',
+      timezone: timezone || 'Asia/Kolkata',
+      taxConfig: taxConfig || null,
       createdById: req.user.id
     });
+
+    // Seed industry default LeadStatus rows for the new company
+    if (Array.isArray(preset.leadStatuses)) {
+      for (let i = 0; i < preset.leadStatuses.length; i++) {
+        const st = preset.leadStatuses[i];
+        await LeadStatus.create({
+          companyId: company.id,
+          organizationId: targetOrgId,
+          key: st.value,
+          label: st.label,
+          dot: st.color || '#38bdf8',
+          sortOrder: i,
+          isActive: true
+        });
+      }
+    }
 
     const created = await Company.findByPk(company.id, {
       include: [{ model: Organization, as: 'organization', attributes: ['id', 'name', 'code'] }]
@@ -415,7 +447,7 @@ router.put('/:id', adminOnly, checkPermission('companies', 'companies-list', 'ca
 
     const isOrgOrSuper = req.user.isSuperAdmin || ['super_admin', 'org_admin'].includes(req.user.role?.level);
     const allowedFields = isOrgOrSuper
-      ? ['name', 'code', 'description', 'address', 'phone', 'email', 'website', 'isActive', 'enabledModules', 'industryType', 'terminology', 'leadFields', 'hrPolicy']
+      ? ['name', 'code', 'description', 'address', 'phone', 'email', 'website', 'isActive', 'enabledModules', 'industryType', 'terminology', 'leadFields', 'hrPolicy', 'currency', 'locale', 'timezone', 'taxConfig']
       : ['name', 'description', 'address', 'phone', 'email', 'website'];
     const updates = {};
     allowedFields.forEach(f => {

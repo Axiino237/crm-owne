@@ -97,6 +97,36 @@ export const AuthProvider = ({ children }) => {
     return fallback;
   }, [companies, selectedCompanyId]);
 
+  const getCompanySettings = useCallback(() => {
+    const comp = (selectedCompanyId && selectedCompanyId !== 'all')
+      ? companies.find(c => c.id === selectedCompanyId)
+      : (companies.length === 1 ? companies[0] : (companies.find(c => c.id === user?.companyId) || companies[0]));
+    const tax = comp?.taxConfig && typeof comp.taxConfig === 'object' ? comp.taxConfig : {};
+    return {
+      company: comp || null,
+      currency: comp?.currency || 'INR',
+      locale: comp?.locale || 'en-IN',
+      timezone: comp?.timezone || 'Asia/Kolkata',
+      taxConfig: {
+        enabled: tax.enabled !== false,
+        primaryLabel: tax.primaryLabel || 'GST',
+        primaryRate: tax.primaryRate !== undefined ? Number(tax.primaryRate) : 18,
+        secondaryLabel: tax.secondaryLabel || 'TDS',
+        secondaryRate: tax.secondaryRate !== undefined ? Number(tax.secondaryRate) : 2
+      }
+    };
+  }, [companies, selectedCompanyId, user?.companyId]);
+
+  const formatMoney = useCallback((amount, maximumFractionDigits = 0) => {
+    const { currency, locale } = getCompanySettings();
+    const n = parseFloat(amount) || 0;
+    try {
+      return new Intl.NumberFormat(locale, { style: 'currency', currency, maximumFractionDigits }).format(n);
+    } catch {
+      return `${currency} ${n.toLocaleString('en-IN', { maximumFractionDigits })}`;
+    }
+  }, [getCompanySettings]);
+
   const refreshAuth = useCallback(async () => {
     try {
       const res = await api.get('/auth/me');
@@ -287,7 +317,7 @@ export const AuthProvider = ({ children }) => {
     <AuthContext.Provider value={{
       user, permissions, loading, login, logout,
       hasPermission, getFirstAuthorizedPath, fetchPermissions, updateUser, refreshAuth,
-      selectedCompanyId, setSelectedCompanyId, canSwitchCompany, companies, isModuleEnabled, getTerm
+      selectedCompanyId, setSelectedCompanyId, canSwitchCompany, companies, isModuleEnabled, getTerm, getCompanySettings, formatMoney
     }}>
       {children}
     </AuthContext.Provider>

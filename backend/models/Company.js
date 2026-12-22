@@ -54,6 +54,22 @@ const Company = sequelize.define('Company', {
     type: DataTypes.JSONB,
     defaultValue: null
   },
+  currency: {
+    type: DataTypes.STRING(10),
+    defaultValue: 'INR'
+  },
+  locale: {
+    type: DataTypes.STRING(20),
+    defaultValue: 'en-IN'
+  },
+  timezone: {
+    type: DataTypes.STRING(60),
+    defaultValue: 'Asia/Kolkata'
+  },
+  taxConfig: {
+    type: DataTypes.JSONB,
+    defaultValue: null
+  },
   chatServerId: {
     type: DataTypes.UUID,
     allowNull: true
