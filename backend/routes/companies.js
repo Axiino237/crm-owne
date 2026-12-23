@@ -379,7 +379,18 @@ router.post('/', adminOnly, checkPermission('companies', 'companies-list', 'canC
     const { getPlanAllowedModules, ALL_MANAGED_MODULES } = require('../utils/planEntitlements');
     const preset = getIndustryPreset(industryType || 'general');
 
-    let finalModules = enabledModules || preset.enabledModules;
+    const normalizeModules = (mods, allMods) => {
+      if (!mods) return {};
+      if (Array.isArray(mods)) {
+        const set = new Set(mods);
+        const obj = {};
+        for (const m of allMods) obj[m] = set.has(m);
+        return obj;
+      }
+      return mods;
+    };
+
+    let finalModules = normalizeModules(enabledModules || preset.enabledModules, ALL_MANAGED_MODULES);
     if (quota.plan) {
       const allowedSet = new Set(getPlanAllowedModules(quota.plan));
       const gated = {};
@@ -453,6 +464,15 @@ router.put('/:id', adminOnly, checkPermission('companies', 'companies-list', 'ca
     allowedFields.forEach(f => {
       if (req.body[f] !== undefined) updates[f] = req.body[f];
     });
+    if (Array.isArray(updates.enabledModules)) {
+      const { ALL_MANAGED_MODULES } = require('../utils/planEntitlements');
+      const selected = new Set(updates.enabledModules);
+      const normalized = {};
+      for (const mod of ALL_MANAGED_MODULES) {
+        normalized[mod] = selected.has(mod);
+      }
+      updates.enabledModules = normalized;
+    }
     await company.update(updates);
 
     const updated = await Company.findByPk(company.id, {

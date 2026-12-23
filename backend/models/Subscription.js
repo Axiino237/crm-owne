@@ -48,6 +48,10 @@ const Subscription = sequelize.define('Subscription', {
     type: DataTypes.STRING(120),
     allowNull: true,
     unique: true
+  },
+  cancelAtPeriodEnd: {
+    type: DataTypes.BOOLEAN,
+    defaultValue: false
   }
 }, {
   tableName: 'crm_subscriptions',

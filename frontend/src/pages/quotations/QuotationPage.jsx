@@ -242,6 +242,9 @@ const QuotationPage = () => {
         billingFrequency,
         lineItems: items,
         taxRate: showTax ? Number(taxRate || 0) : 0,
+        globalDiscount: showDiscount ? Number(globalDiscount || 0) : 0,
+        taxType,
+        showTax,
         retentionPct: Number(retentionPct || 0),
         notes,
         status: 'draft'

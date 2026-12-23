@@ -565,7 +565,7 @@ router.delete('/users/:id', checkPermission('uam', 'users-list', 'canDelete'), a
       }
       if (AttendanceRegularization) {
         await AttendanceRegularization.destroy({ where: { userId }, transaction: t });
-        await AttendanceRegularization.update({ reviewedBy: null }, { where: { reviewedBy: userId }, transaction: t });
+        await AttendanceRegularization.update({ approvedBy: null }, { where: { approvedBy: userId }, transaction: t });
       }
       if (Attendance) {
         await Attendance.destroy({ where: { userId }, transaction: t });

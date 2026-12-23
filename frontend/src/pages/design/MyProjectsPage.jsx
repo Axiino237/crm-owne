@@ -236,7 +236,6 @@ const CompleteModelModal = ({ order, onClose, onCompleted }) => {
       files.forEach((f) => {
         formData.append('models', f);
       });
-      if (files[0]) formData.append('model', files[0]);
 
       const res = await api.post(`/designs/${order.id}/complete-model`, formData, {
         onUploadProgress: (evt) => {

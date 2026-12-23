@@ -52,7 +52,7 @@ router.get('/', checkPermission('quotations', 'quotations-list', 'canView'), asy
 
 // @desc   Create a BOQ / SOW / Multi-Industry Quotation
 // @route  POST /api/quotations
-router.post('/', checkPermission('quotations', 'quotation-create', 'canCreate'), async (req, res) => {
+router.post('/', checkPermission('quotations', ['quotations-list', 'quotation-create'], 'canCreate'), async (req, res) => {
   try {
     const orgId = req.user.isSuperAdmin ? (req.body.organizationId || req.user.organizationId) : req.user.organizationId;
     if (!orgId) return res.status(403).json({ success: false, message: 'Organization context required' });
@@ -60,7 +60,8 @@ router.post('/', checkPermission('quotations', 'quotation-create', 'canCreate'),
     const {
       leadId, companyId, industryType, title, clientName, clientEmail,
       currency = 'INR', billingFrequency = 'one_time', lineItems = [],
-      taxRate = 18, retentionPct = 0, raMilestones = [], notes, status = 'draft'
+      taxRate = 18, retentionPct = 0, globalDiscount = 0, taxType = 'cgst_sgst', showTax = true,
+      raMilestones = [], notes, status = 'draft'
     } = req.body;
 
     if (!title) return res.status(400).json({ success: false, message: 'Quotation title is required' });
@@ -77,7 +78,7 @@ router.post('/', checkPermission('quotations', 'quotation-create', 'canCreate'),
       return res.status(403).json({ success: false, message: 'Access denied: Unauthorized company for quotation' });
     }
 
-    const totals = computeTotals({ lineItems, taxRate, retentionPct });
+    const totals = computeTotals({ lineItems, taxRate, retentionPct, globalDiscount, taxType, showTax });
     const quotationNumber = req.body.quotationNumber || `QT-${Date.now().toString().slice(-6)}`;
 
     const quotation = await Quotation.create({
@@ -110,7 +111,7 @@ router.post('/', checkPermission('quotations', 'quotation-create', 'canCreate'),
 
 // @desc   Create a new revision (version + 1) of an existing quotation
 // @route  POST /api/quotations/:id/revise
-router.post('/:id/revise', checkPermission('quotations', 'quotation-create', 'canEdit'), async (req, res) => {
+router.post('/:id/revise', checkPermission('quotations', ['quotations-list', 'quotation-create'], 'canEdit'), async (req, res) => {
   try {
     const existing = await Quotation.findByPk(req.params.id);
     if (!existing) return res.status(404).json({ success: false, message: 'Quotation not found' });
@@ -127,8 +128,10 @@ router.post('/:id/revise', checkPermission('quotations', 'quotation-create', 'ca
     const lineItems = req.body.lineItems ?? existing.lineItems;
     const taxRate = req.body.taxRate ?? existing.taxRate;
     const retentionPct = req.body.retentionPct ?? existing.retentionPct;
-    const totals = computeTotals({ lineItems, taxRate, retentionPct });
-
+    const globalDiscount = req.body.globalDiscount ?? 0;
+    const taxType = req.body.taxType ?? 'cgst_sgst';
+    const showTax = req.body.showTax !== undefined ? req.body.showTax : true;
+    const totals = computeTotals({ lineItems, taxRate, retentionPct, globalDiscount, taxType, showTax });
     const revised = await Quotation.create({
       organizationId: existing.organizationId,
       companyId: existing.companyId,

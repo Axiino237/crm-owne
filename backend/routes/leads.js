@@ -589,7 +589,9 @@ router.post('/', checkPermission('leads', 'leads-list', 'canCreate'), async (req
 
     let resolvedExpoId = expoId || null;
     let resolvedExpoName = expoName ? expoName.trim() : null;
-    const expoScope = (!req.user.isSuperAdmin && req.user.organizationId) ? { organizationId: req.user.organizationId } : {};
+    const expoScope = (!req.user.isSuperAdmin && req.user.organizationId)
+      ? { organizationId: { [Op.or]: [req.user.organizationId, null] } }
+      : {};
     if (resolvedExpoId) {
       const ex = await Expo.findOne({ where: { id: resolvedExpoId, ...expoScope } });
       if (!ex) {
@@ -875,7 +877,9 @@ router.put('/:id', async (req, res, next) => {
     }
     if (designation !== undefined) updates.designation = designation;
     if (expoType !== undefined) updates.expoType = expoType;
-    const updateExpoScope = (!req.user.isSuperAdmin && req.user.organizationId) ? { organizationId: req.user.organizationId } : {};
+    const updateExpoScope = (!req.user.isSuperAdmin && req.user.organizationId)
+      ? { organizationId: { [Op.or]: [req.user.organizationId, null] } }
+      : {};
     if (expoId !== undefined) {
       updates.expoId = expoId || null;
       if (expoId) {

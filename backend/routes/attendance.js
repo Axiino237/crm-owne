@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { Attendance, User, Department, Role, LeaveRequest, AttendanceRegularization, Holiday, Organization, Permission } = require('../models');
+const { Attendance, User, Department, Role, LeaveRequest, AttendanceRegularization, Holiday, Organization, Company, Permission } = require('../models');
 const { protect, adminOnly, superAdminOnly } = require('../middleware/auth');
 const { checkPermission } = require('../middleware/permission');
 const { Op } = require('sequelize');

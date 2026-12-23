@@ -27,7 +27,6 @@ const verifyOrgSubscriptionAccess = async (organizationId, transaction = null) =
 
   const sub = await Subscription.findOne({
     where: { organizationId },
-    include: [{ model: Plan, as: 'plan' }],
     ...(transaction ? { transaction, lock: transaction.LOCK.UPDATE } : {})
   });
 
@@ -37,6 +36,14 @@ const verifyOrgSubscriptionAccess = async (organizationId, transaction = null) =
       code: 'NO_SUBSCRIPTION',
       message: 'No active subscription found for your organization. Please select a plan in Billing.'
     };
+  }
+
+  const plan = sub.planId
+    ? await Plan.findByPk(sub.planId, transaction ? { transaction } : {})
+    : null;
+  sub.plan = plan;
+  if (typeof sub.setDataValue === 'function') {
+    sub.setDataValue('plan', plan);
   }
 
   const now = new Date();
