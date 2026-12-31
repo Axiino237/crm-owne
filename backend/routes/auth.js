@@ -325,12 +325,6 @@ router.put('/profile', protect, async (req, res) => {
     }
     
     if (avatar !== undefined) {
-      // Validate avatar URL (P0: prevent XSS via javascript:/data: URLs)
-      const avatarValidation = assertSafeAvatarUrl(avatar);
-      if (!avatarValidation.valid) {
-        return res.status(400).json({ success: false, message: avatarValidation.error || 'Invalid avatar URL' });
-      }
-      
       if (avatar === null || avatar === '') {
         updates.avatar = null;
         if (user.avatar && user.avatar.startsWith('/uploads/avatars/')) {
@@ -344,35 +338,41 @@ router.put('/profile', protect, async (req, res) => {
       } else if (typeof avatar === 'string' && avatar.startsWith('data:image/')) {
         // Base64 image payload from client
         const matches = avatar.match(/^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/);
-        if (matches) {
-          let ext = matches[1].toLowerCase();
-          if (ext === 'jpeg') ext = 'jpg';
-          if (!['png', 'jpg', 'webp', 'gif'].includes(ext)) {
-            return res.status(400).json({ success: false, message: 'Only PNG, JPG, WEBP, or GIF avatars are allowed' });
-          }
-          const buffer = Buffer.from(matches[2], 'base64');
-          if (buffer.length > 2 * 1024 * 1024) {
-            return res.status(400).json({ success: false, message: 'Avatar image must be under 2MB' });
-          }
-          const filename = `avatar-${user.id}-${Date.now()}.${ext}`;
-          const filePath = path.join(avatarUploadDir, filename);
-          fs.writeFileSync(filePath, buffer);
-          updates.avatar = `/uploads/avatars/${filename}`;
-
-          // Clean up previous avatar if locally stored
-          if (user.avatar && user.avatar.startsWith('/uploads/avatars/')) {
-            try {
-              const oldFile = path.join(__dirname, '..', user.avatar);
-              if (fs.existsSync(oldFile)) fs.unlinkSync(oldFile);
-            } catch (e) {
-              console.warn('Could not remove old avatar:', e.message);
-            }
-          }
-        } else {
-          // Use validated URL
-          updates.avatar = avatarValidation.url?.href || avatar;
+        if (!matches) {
+          return res.status(400).json({ success: false, message: 'Invalid base64 image payload' });
         }
+        let ext = matches[1].toLowerCase();
+        if (ext === 'jpeg') ext = 'jpg';
+        if (!['png', 'jpg', 'webp', 'gif'].includes(ext)) {
+          return res.status(400).json({ success: false, message: 'Only PNG, JPG, WEBP, or GIF avatars are allowed' });
+        }
+        const buffer = Buffer.from(matches[2], 'base64');
+        if (buffer.length > 5 * 1024 * 1024) {
+          return res.status(400).json({ success: false, message: 'Avatar image must be under 5MB' });
+        }
+        const filename = `avatar-${user.id}-${Date.now()}.${ext}`;
+        const filePath = path.join(avatarUploadDir, filename);
+        fs.writeFileSync(filePath, buffer);
+        updates.avatar = `/uploads/avatars/${filename}`;
+
+        // Clean up previous avatar if locally stored
+        if (user.avatar && user.avatar.startsWith('/uploads/avatars/')) {
+          try {
+            const oldFile = path.join(__dirname, '..', user.avatar);
+            if (fs.existsSync(oldFile)) fs.unlinkSync(oldFile);
+          } catch (e) {
+            console.warn('Could not remove old avatar:', e.message);
+          }
+        }
+      } else if (typeof avatar === 'string' && avatar.startsWith('/uploads/') && !avatar.includes('..') && !avatar.includes('//')) {
+        // Preserve existing local relative avatar path without rewriting to http://localhost
+        updates.avatar = avatar;
       } else {
+        // Validate external avatar URL (P0: prevent XSS/SSRF via javascript:/data:/private IPs)
+        const avatarValidation = assertSafeAvatarUrl(avatar);
+        if (!avatarValidation.valid) {
+          return res.status(400).json({ success: false, message: avatarValidation.error || 'Invalid avatar URL' });
+        }
         updates.avatar = avatarValidation.url?.href || avatar;
       }
     }
